@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import Logo from './components/Logo.jsx'
+import HeroTags from './components/HeroTags.jsx'
 import EmailCapture from './components/EmailCapture.jsx'
 import PreviewDemo from './components/PreviewDemo.jsx'
 
@@ -9,12 +10,6 @@ const navigation = [
   { title: 'Templates', url: '#examples' },
   { title: 'Deploy', url: '#deploy' },
   { title: 'GitHub', url: source },
-]
-const tags = [
-  ['GitHub PR', 'pink'], ['PostgreSQL', 'green'], ['@hatchpr preview', 'peach'],
-  ['web:3000', 'blue'], ['.hatch.yml', 'amber'], ['BuildKit', 'navy'],
-  ['Dockerfile', 'jade'], ['Kubernetes', 'rust'], ['Redis', 'blue'],
-  ['preview URL', 'pink'], ['Sidekiq', 'navy'],
 ]
 const projects = [
   { name: 'Next.js + Postgres', text: 'An app with its own database', className: 'jade', url: 'https://github.com/itsaam/template-nextjs-postgres' },
@@ -72,11 +67,6 @@ function Header() {
 function Hero() {
   return (
     <section className="landing-hero" aria-labelledby="headline">
-      <div className="floating-tags" aria-hidden="true">
-        {tags.map(([label, color], index) => (
-          <span className={'floating-tag tag-' + (index + 1) + ' ' + color} key={label}>{label}</span>
-        ))}
-      </div>
       <div className="hero-content">
         <a className="release-link" href={source + '/releases/tag/v0.2.1'}>
           <img src="/favicon.svg" alt="" width="34" height="34" /><span>Hatch CLI v0.2.1</span>
@@ -94,6 +84,7 @@ function Hero() {
           </ul>
         </div>
       </div>
+      <HeroTags />
     </section>
   )
 }
