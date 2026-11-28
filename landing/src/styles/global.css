@@ -492,15 +492,15 @@
   .floating-tag { font-size: clamp(.78rem, 4vw, 1.1rem); padding: 5px 7px; }
   .floating-tag::after { width: 9px; height: 9px; }
   .tag-1 { --x: -3%; --y: 7%; }
-  .tag-2 { --x: -12%; --y: 22%; }
-  .tag-3 { --x: -14%; --y: 45%; }
-  .tag-4 { --x: -5%; --y: 76%; }
+  .tag-2 { --x: -15%; --y: 19%; }
+  .tag-3 { --x: -14%; --y: 51%; }
+  .tag-4 { --x: -5%; --y: 84%; }
   .tag-5 { --x: 4%; --y: 92%; }
   .tag-6 { display: none; }
   .tag-7 { --x: 83%; --y: 5%; }
   .tag-8 { --x: 76%; --y: 18%; }
   .tag-9 { --x: 92%; --y: 37%; }
-  .tag-10 { --x: 81%; --y: 57%; }
+  .tag-10 { --x: 84%; --y: 57%; }
   .tag-11 { --x: 89%; --y: 77%; }
   .workflow { padding-top: 58px; }
   .workflow-intro { display: block; margin-bottom: 32px; }
@@ -544,6 +544,21 @@
   .path-track a { min-height: 128px; }
   .footer-community { grid-template-columns: 1fr; }
 }
+@media (max-width: 370px) {
+  .tag-3 { --x: -25%; --y: 59%; }
+  .tag-10 { --x: 88%; }
+}
+@supports (animation-timeline: scroll()) {
+  @media (min-width: 850px) and (prefers-reduced-motion: no-preference) {
+    .nav-group {
+      animation: nav-surface linear both;
+      animation-duration: auto;
+      animation-timeline: scroll(root block);
+      animation-range: 0px 75px;
+    }
+  }
+}
+@keyframes nav-surface { from { background: transparent; } to { background: #fff; } }
 @media (prefers-reduced-motion: reduce) {
   .workflow-track, .workflow-panels { height: auto; }
   .workflow-stack { position: relative; top: auto; }
