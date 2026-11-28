@@ -145,6 +145,8 @@ func detectFromCompose(fs FS, path string) (*DetectResult, error) {
 		services = append(services, svc)
 	}
 
+	scrubComposeEnvironment(services)
+
 	return &DetectResult{
 		StackName: fmt.Sprintf("docker-compose (%d services)", len(services)),
 		Manifest:  path,
@@ -178,7 +180,7 @@ func normalizeEnv(raw interface{}) map[string]string {
 	case map[string]interface{}:
 		for k, val := range v {
 			s := fmt.Sprintf("%v", val)
-			out[k] = scrubValue(k, s)
+			out[k] = s
 		}
 	case []interface{}:
 		for _, item := range v {
@@ -186,57 +188,111 @@ func normalizeEnv(raw interface{}) map[string]string {
 			if i := strings.Index(s, "="); i >= 0 {
 				k := s[:i]
 				val := s[i+1:]
-				out[k] = scrubValue(k, val)
+				out[k] = val
 			}
 		}
 	}
 	return out
 }
 
-// scrubValue applies two rewrites:
-// 1. secret-looking keys get value replaced by ${SECRET_<NAME>}
-// 2. postgres URLs get their password replaced by ${DB_PASSWORD}
-func scrubValue(key, value string) string {
-	databaseURL := strings.TrimSpace(value)
-	if strings.EqualFold(key, "DATABASE_URL") && isLocalDatabaseURL(databaseURL) {
-		return value
+func scrubComposeEnvironment(services []Service) {
+	postgresPasswords := make(map[string]string)
+	for _, svc := range services {
+		if !isOfficialPostgresImage(svc.Image) {
+			continue
+		}
+		configured := strings.TrimSpace(svc.Env["POSTGRES_PASSWORD"])
+		if configured == "" || strings.TrimSpace(svc.Env["POSTGRES_PASSWORD_FILE"]) != "" {
+			continue
+		}
+		// A stored password may need URL escaping. Keep explicit Hatch secrets
+		// and require a complete secret URL instead of interpolating raw bytes.
+		if previewVariable.MatchString(configured) && strings.HasPrefix(configured, "${SECRET_") {
+			continue
+		}
+		postgresPasswords[svc.Name] = "${DB_PASSWORD}"
 	}
-	if envOtherDBURL.MatchString(databaseURL) ||
-		(strings.EqualFold(key, "DATABASE_URL") && !envPGURL.MatchString(databaseURL) && !previewVariable.MatchString(databaseURL)) {
-		return databaseSecretEntry(key).Value
-	}
-	if sensitiveKeyRe.MatchString(key) {
-		// Leave ${...} interpolations alone, otherwise replace.
-		if !strings.HasPrefix(strings.TrimSpace(value), "${") {
-			return "${SECRET_" + strings.ToUpper(key) + "}"
+
+	pairedPostgres := make(map[string]bool)
+	for _, svc := range services {
+		for key, value := range svc.Env {
+			clean, postgres := scrubValue(key, value, postgresPasswords)
+			svc.Env[key] = clean
+			if postgres != "" {
+				pairedPostgres[postgres] = true
+			}
 		}
 	}
-	if !envPGURL.MatchString(databaseURL) {
-		return value
+	for _, svc := range services {
+		if pairedPostgres[svc.Name] {
+			svc.Env["POSTGRES_PASSWORD"] = postgresPasswords[svc.Name]
+		}
 	}
-	parsed, err := url.Parse(databaseURL)
+}
+
+func isOfficialPostgresImage(image string) bool {
+	name, _, _ := strings.Cut(strings.TrimSpace(image), "@")
+	if colon := strings.LastIndexByte(name, ':'); colon > strings.LastIndexByte(name, '/') {
+		name = name[:colon]
+	}
+	switch name {
+	case "postgres", "library/postgres", "docker.io/postgres", "docker.io/library/postgres",
+		"index.docker.io/postgres", "index.docker.io/library/postgres":
+		return true
+	default:
+		return false
+	}
+}
+
+// scrubValue replaces credentials with Hatch secret references. Only a
+// recognized local PostgreSQL service can share its generated password.
+func scrubValue(key, value string, postgresPasswords map[string]string) (clean, localPostgres string) {
+	raw := strings.TrimSpace(value)
+	if previewVariable.MatchString(raw) {
+		return value, ""
+	}
+	if strings.EqualFold(key, "DATABASE_URL") && isLocalDatabaseURL(raw) {
+		return value, ""
+	}
+	if redisURLNeedsSecret(raw) || sensitiveKeyRe.MatchString(key) || envOtherDBURL.MatchString(raw) ||
+		(strings.EqualFold(key, "DATABASE_URL") && !envPGURL.MatchString(raw)) {
+		return secretReference(key), ""
+	}
+	if !envPGURL.MatchString(raw) {
+		return value, ""
+	}
+	parsed, err := url.Parse(raw)
 	if err != nil {
-		return databaseSecretEntry(key).Value
+		return secretReference(key), ""
 	}
 	query, err := url.ParseQuery(parsed.RawQuery)
 	if err != nil {
-		return databaseSecretEntry(key).Value
+		return secretReference(key), ""
 	}
 	for parameter := range query {
-		if strings.EqualFold(parameter, "password") || strings.EqualFold(parameter, "sslpassword") {
-			return databaseSecretEntry(key).Value
+		switch strings.ToLower(parameter) {
+		case "password", "sslpassword":
+			return secretReference(key), ""
 		}
 	}
 	if _, hasPassword := parsed.User.Password(); !hasPassword {
-		return value
+		return value, ""
 	}
-	if parsed.Host == "" {
-		return databaseSecretEntry(key).Value
+	host := strings.ToLower(parsed.Hostname())
+	password := postgresPasswords[host]
+	if password == "" || (parsed.Port() != "" && parsed.Port() != "5432") {
+		return secretReference(key), ""
+	}
+	for parameter := range query {
+		switch strings.ToLower(parameter) {
+		case "host", "hostaddr", "port", "service", "servicefile":
+			return secretReference(key), ""
+		}
 	}
 	username := url.User(parsed.User.Username()).String()
 	parsed.User = nil
 	prefix := parsed.Scheme + "://"
-	return prefix + username + ":${DB_PASSWORD}@" + strings.TrimPrefix(parsed.String(), prefix)
+	return prefix + username + ":" + password + "@" + strings.TrimPrefix(parsed.String(), prefix), host
 }
 
 func normalizeDependsOn(raw interface{}) []string {

@@ -81,3 +81,11 @@ func TestScrubToken_WrapsStdError(t *testing.T) {
 		t.Fatalf("token leaked after scrub: %v", got)
 	}
 }
+
+func TestScrubString_HidesCompleteStatelessInstallationToken(t *testing.T) {
+	token := "ghs_123456_" + strings.Repeat("abc_-", 100) + ".fixture_payload.fixture_signature"
+	input := "GitHub request using " + token + " failed"
+	if got := scrubString(input); got != "GitHub request using REDACTED failed" {
+		t.Fatal("stateless installation token was not fully redacted")
+	}
+}

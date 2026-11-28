@@ -682,7 +682,7 @@ func applyEnvExample(fs FS, r *DetectResult) {
 	// If the main service has a Port, make sure PORT env matches it.
 	port := r.Services[mainIdx].Port
 
-	// Ensure Redis service exists if we parsed a REDIS_URL and no redis service yet.
+	// Provision Redis only when the rewritten environment points to the preview Redis service.
 	hasRedisSvc, hasPostgresSvc := false, false
 	for _, s := range r.Services {
 		if s.Name == "redis" {
@@ -694,7 +694,7 @@ func applyEnvExample(fs FS, r *DetectResult) {
 	}
 	needsRedis := false
 	for _, e := range entries {
-		if strings.EqualFold(e.Key, "REDIS_URL") {
+		if e.Value == previewRedisURL {
 			needsRedis = true
 			break
 		}

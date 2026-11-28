@@ -42,6 +42,10 @@ const previewPostgresURL = "postgresql://app:${DB_PASSWORD}@db:5432/app?schema=p
 // envRedisURL detects a redis URL.
 var envRedisURL = regexp.MustCompile(`^redis://`)
 
+const previewRedisURL = "redis://redis:6379"
+
+var redisConnectionURL = regexp.MustCompile(`(?i)^rediss?://`)
+
 // ParseEnvExample reads raw .env.example content and returns
 // a deterministic list of preview-safe entries.
 func ParseEnvExample(raw string) []EnvEntry {
@@ -97,9 +101,16 @@ func classifyEnv(key, val string) EnvEntry {
 		return databaseSecretEntry(key)
 	}
 
+	if upper == "REDIS_URL" && previewVariable.MatchString(databaseURL) {
+		return EnvEntry{Key: key, Value: val}
+	}
+	if redisURLNeedsSecret(databaseURL) {
+		return EnvEntry{Key: key, Value: secretReference(key), Comment: "# Set this Redis URL in the Hatch dashboard."}
+	}
+
 	// REDIS_URL → internal redis
 	if upper == "REDIS_URL" || envRedisURL.MatchString(val) {
-		return EnvEntry{Key: key, Value: "redis://redis:6379"}
+		return EnvEntry{Key: key, Value: previewRedisURL}
 	}
 
 	// URLs dynamiques → preview URL
@@ -151,9 +162,34 @@ func isLocalDatabaseURL(value string) bool {
 		(parsed.Host == "" || strings.EqualFold(parsed.Host, "localhost"))
 }
 
+func redisURLNeedsSecret(raw string) bool {
+	if !redisConnectionURL.MatchString(raw) {
+		return false
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.User != nil {
+		return true
+	}
+	query, err := url.ParseQuery(parsed.RawQuery)
+	if err != nil {
+		return true
+	}
+	for parameter := range query {
+		switch strings.ToLower(parameter) {
+		case "username", "password", "passwd", "auth", "token":
+			return true
+		}
+	}
+	return false
+}
+
+func secretReference(key string) string {
+	return "${SECRET_" + strings.ToUpper(key) + "}"
+}
+
 func databaseSecretEntry(key string) EnvEntry {
 	return EnvEntry{
-		Key: key, Value: "${SECRET_" + strings.ToUpper(key) + "}",
+		Key: key, Value: secretReference(key),
 		Comment: "# Set this test database URL in the Hatch dashboard.",
 	}
 }
