@@ -576,6 +576,10 @@
   .marker-request { left: 0; }
   .marker-preview { right: 0; }
 }
+@media (max-width: 360px) {
+  .marker-request { top: 20%; }
+  .marker-preview { bottom: 20%; }
+}
 @media (prefers-reduced-motion: reduce) {
   .footer-illustration.arrived .footer-track i { animation: none; }
 }
