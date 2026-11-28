@@ -576,16 +576,24 @@ function startTimeAgoTicker() {
   }, 1000);
 }
 
+let secretsRequest = 0;
+
 async function loadSecrets() {
-  state.secrets = null;
+  const request = ++secretsRequest;
+  const repo = state.secretsRepo.trim();
+  const token = state.token;
+  const isCurrent = () => request === secretsRequest && repo === state.secretsRepo.trim() && token === state.token;
+  state.secrets = repo ? null : [];
   state.secretsErr = null;
   render();
+  if (!repo) return;
+
   try {
-    const repo = state.secretsRepo.trim();
-    if (!repo) { state.secrets = []; render(); return; }
     const data = await api('/api/secrets?repo=' + encodeURIComponent(repo));
+    if (!isCurrent()) return;
     state.secrets = Array.isArray(data) ? data : (data.secrets || []);
   } catch (e) {
+    if (!isCurrent()) return;
     if (e.message !== 'unauthorized') {
       state.secretsErr = e.message;
       state.secrets = [];
@@ -868,15 +876,16 @@ function actionStop(p) {
 }
 
 function actionDeleteSecret(name) {
+  const repo = state.secretsRepo;
   showConfirm({
     title: 'Supprimer le secret',
-    message: `Supprimer "${name}" pour ${state.secretsRepo} ?`,
+    message: `Supprimer "${name}" pour ${repo} ?`,
     danger: true,
     onConfirm: async () => {
       try {
-        await api(`/api/secrets?repo=${encodeURIComponent(state.secretsRepo)}&name=${encodeURIComponent(name)}`, { method: 'DELETE' });
+        await api(`/api/secrets?repo=${encodeURIComponent(repo)}&name=${encodeURIComponent(name)}`, { method: 'DELETE' });
         showToast('Secret supprimé', 'success');
-        await loadSecrets();
+        if (state.secretsRepo === repo) await loadSecrets();
       } catch (e) {
         showToast('Delete failed: ' + e.message, 'error');
       }

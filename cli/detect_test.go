@@ -257,8 +257,8 @@ services:
 	if v := web.Env["STRIPE_TOKEN"]; v != "${SECRET_STRIPE_TOKEN}" {
 		t.Errorf("STRIPE_TOKEN = %q, want placeholder", v)
 	}
-	if v := web.Env["DATABASE_URL"]; !strings.Contains(v, "${DB_PASSWORD}") {
-		t.Errorf("DATABASE_URL = %q, want ${DB_PASSWORD}", v)
+	if v := web.Env["DATABASE_URL"]; v != "${SECRET_DATABASE_URL}" {
+		t.Errorf("DATABASE_URL = %q, want an external database secret", v)
 	}
 	if v := web.Env["NODE_ENV"]; v != "production" {
 		t.Errorf("NODE_ENV = %q, want production", v)
@@ -399,7 +399,7 @@ func TestDetectNodeDoesNotSubstitutePostgresForMongo(t *testing.T) {
 
 func TestLocalDatabaseURLRemainsLiteral(t *testing.T) {
 	for _, localURL := range []string{"file:./preview.db", "file:///tmp/preview.db", "file://localhost/tmp/preview.db"} {
-		if got := scrubValue("DATABASE_URL", localURL); got != localURL {
+		if got, _ := scrubValue("DATABASE_URL", localURL, nil); got != localURL {
 			t.Errorf("Compose DATABASE_URL = %q, want %q", got, localURL)
 		}
 		if got := classifyEnv("DATABASE_URL", localURL).Value; got != localURL {
@@ -414,35 +414,90 @@ func TestRemoteDatabaseCredentialsAreReplaced(t *testing.T) {
 		"MONGO_URL":    " MONGODB+SRV://user:demo-password@cluster/app",
 	} {
 		want := "${SECRET_" + key + "}"
-		if got := scrubValue(key, source); got != want {
+		if got, _ := scrubValue(key, source, nil); got != want {
 			t.Errorf("Compose %s = %q, want %q", key, got, want)
 		}
 		if got := classifyEnv(key, source).Value; got != want {
 			t.Errorf("example %s = %q, want %q", key, got, want)
 		}
 	}
-	if got := scrubValue("DATABASE_URL", "file://user:demo-password@remote/preview.db"); got != "${SECRET_DATABASE_URL}" {
+	if got, _ := scrubValue("DATABASE_URL", "file://user:demo-password@remote/preview.db", nil); got != "${SECRET_DATABASE_URL}" {
 		t.Fatal("remote file URL should be replaced")
 	}
 }
 
 func TestPostgresURLRewritesOnlyThePassword(t *testing.T) {
 	const withoutPassword = " POSTGRESQL://db:5432/app?application_name=preview@example"
-	if got := scrubValue("DATABASE_URL", withoutPassword); got != withoutPassword {
+	if got, _ := scrubValue("DATABASE_URL", withoutPassword, nil); got != withoutPassword {
 		t.Errorf("URL without credentials changed: %q", got)
 	}
 	const withPassword = " POSTGRESQL://user:p%40ss@db:5432/app?application_name=preview@example"
 	const expected = "postgresql://user:${DB_PASSWORD}@db:5432/app?application_name=preview@example"
-	if got := scrubValue("DATABASE_URL", withPassword); got != expected {
+	if got, _ := scrubValue("DATABASE_URL", withPassword, map[string]string{"db": "${DB_PASSWORD}"}); got != expected {
 		t.Errorf("masked URL = %q, want %q", got, expected)
 	}
 	const socket = "postgresql:///app?host=%2Ftmp"
-	if got := scrubValue("DATABASE_URL", socket); got != socket {
+	if got, _ := scrubValue("DATABASE_URL", socket, nil); got != socket {
 		t.Errorf("local socket URL = %q, want %q", got, socket)
 	}
 	const queryPassword = "postgresql:///app?host=%2Ftmp&pass%77ord=demo-password"
-	if got := scrubValue("DATABASE_URL", queryPassword); got != "${SECRET_DATABASE_URL}" {
+	if got, _ := scrubValue("DATABASE_URL", queryPassword, nil); got != "${SECRET_DATABASE_URL}" {
 		t.Fatal("PostgreSQL password in a query parameter should be replaced")
+	}
+}
+
+func TestComposeSharesLocalPostgresPassword(t *testing.T) {
+	const fixture = `
+services:
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgres://app:fixture@db:5432/app
+      REPORTS_URL: postgres://app:fixture@external.example/app
+      CACHE_URL: REDISS://default:fixture@cache:6379/0
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: fixture
+`
+	result, err := detectFromCompose(newMemFS(map[string]string{"compose.yml": fixture}), "compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]map[string]string{
+		"app": {
+			"DATABASE_URL": "postgres://app:${DB_PASSWORD}@db:5432/app",
+			"REPORTS_URL":  "${SECRET_REPORTS_URL}",
+			"CACHE_URL":    "${SECRET_CACHE_URL}",
+		},
+		"db": {"POSTGRES_PASSWORD": "${DB_PASSWORD}"},
+	}
+	if len(result.Services) != len(want) {
+		t.Fatalf("got %d services, want %d", len(result.Services), len(want))
+	}
+	for _, svc := range result.Services {
+		for key, value := range want[svc.Name] {
+			if svc.Env[key] != value {
+				t.Errorf("%s.%s = %q, want %q", svc.Name, key, svc.Env[key], value)
+			}
+		}
+	}
+	if strings.Contains(Generate(result), "fixture") {
+		t.Fatal("generated config contains a fixture credential")
+	}
+}
+
+func TestRedisCredentialsAreReplaced(t *testing.T) {
+	for _, raw := range []string{"redis://:fixture@cache:6379", " REDISS://cache:6379?pass%77ord=fixture"} {
+		for _, key := range []string{"REDIS_URL", "CACHE_URL"} {
+			want := secretReference(key)
+			if got, _ := scrubValue(key, raw, nil); got != want {
+				t.Errorf("Compose %s = %q, want %q", key, got, want)
+			}
+			if got := classifyEnv(key, raw).Value; got != want {
+				t.Errorf(".env.example %s = %q, want %q", key, got, want)
+			}
+		}
 	}
 }
 

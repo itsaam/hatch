@@ -635,7 +635,8 @@ func readableFragments(b []byte) []string {
 //   - raw token tokens in prose: ghs_XXX, ghu_XXX, gho_XXX, github_pat_XXX
 var scrubREs = []*regexp.Regexp{
 	regexp.MustCompile(`x-access-token[:%]3?[Aa]?[^@%]+(?:@|%40)`),
-	regexp.MustCompile(`gh[suo]_[A-Za-z0-9]{16,}`),
+	regexp.MustCompile(`ghs_[A-Za-z0-9_.-]{16,}`),
+	regexp.MustCompile(`gh[puo]_[A-Za-z0-9]{16,}`),
 	regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`),
 }
 

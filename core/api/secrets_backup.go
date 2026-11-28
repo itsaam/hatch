@@ -131,8 +131,9 @@ func importSecretsHandler(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
-		// Pre-flight: validate every row's shape and that ciphertext decodes
-		// cleanly before we touch the DB. Fail fast, no partial imports.
+		// Authenticate every ciphertext with the active key before opening a
+		// transaction so an unreadable backup cannot replace current secrets.
+		key := secretKey()
 		decoded := make([][]byte, len(dump.Secrets))
 		for i, s := range dump.Secrets {
 			if !repoNameRE.MatchString(s.Repo) {
@@ -144,8 +145,12 @@ func importSecretsHandler(pool *pgxpool.Pool) http.HandlerFunc {
 				return
 			}
 			b, err := base64.StdEncoding.DecodeString(s.ValueEncryptedB64)
-			if err != nil || len(b) < 13 {
+			if err != nil {
 				http.Error(w, "invalid ciphertext for "+s.Repo+"/"+s.Name, http.StatusBadRequest)
+				return
+			}
+			if _, err := DecryptSecret(key, b); err != nil {
+				http.Error(w, "ciphertext cannot be decrypted with this instance's key for "+s.Repo+"/"+s.Name, http.StatusBadRequest)
 				return
 			}
 			decoded[i] = b

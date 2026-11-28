@@ -74,4 +74,11 @@ agent to use secret placeholders. Review its proposed changes before committing.
 
 ## Env scrubbing
 
-Keys matching `(?i)(secret|token|api[_-]?key|password|passwd|private[_-]?key)` get their value replaced by `${SECRET_<KEY>}`. Postgres URLs get their password replaced by `${DB_PASSWORD}`.
+Keys matching `(?i)(secret|token|api[_-]?key|password|passwd|private[_-]?key)` get
+a `${SECRET_<KEY>}` reference. Redis URLs containing credentials also use a
+secret reference to the full URL.
+
+For Compose conversion, a PostgreSQL URL with a password uses the same
+preview password as its matching PostgreSQL service. A URL with credentials
+for an external or unrecognized database uses a secret reference to the
+full connection URL.
