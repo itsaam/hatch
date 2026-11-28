@@ -22,6 +22,23 @@ const projects = [
   { name: 'Rails + Sidekiq', text: 'A Rails app and its worker', className: 'blue', url: 'https://github.com/itsaam/template-rails-sidekiq' },
 ]
 const stack = ['Docker', 'PostgreSQL', 'Kubernetes', 'BuildKit', 'Redis', 'Next.js', 'Django', 'Sidekiq', 'FastAPI']
+const sampleConfig = [
+  'version: 1',
+  'services:',
+  '  web:',
+  '    build: .',
+  '    port: 3000',
+  '    expose: true',
+  '    env:',
+  '      DATABASE_URL: postgres://app:${DB_PASSWORD}@db:5432/app',
+  '    depends_on: [db]',
+  '  db:',
+  '    image: postgres:16-alpine',
+  '    env:',
+  '      POSTGRES_USER: app',
+  '      POSTGRES_PASSWORD: ${DB_PASSWORD}',
+  '      POSTGRES_DB: app',
+].join('\n')
 
 function Header() {
   return (
@@ -112,11 +129,11 @@ function StackFeatures() {
         </article>
         <article className="mosaic-config">
           <div className="mosaic-art config-art">
-            <pre aria-label="Example Hatch configuration"><code>{'version: 1\nservices:\n  web:\n    build: .\n    port: 3000\n    expose: true\n    depends_on: [db]\n  db:\n    image: postgres:16-alpine'}</code></pre>
+            <pre tabIndex="0" aria-label="Example Hatch configuration"><code>{sampleConfig}</code></pre>
           </div>
           <div className="mosaic-copy">
             <h3>Describe the preview in YAML.</h3>
-            <p>Use <code>.hatch.yml</code> to set service ports, health checks and runtime variables. The <a href="/docs/#cli">CLI</a> can generate a starting config.</p>
+            <p>Use <code>.hatch.yml</code> to set service ports, health checks and runtime variables. <a href="/docs/#ex-node">See the Node and PostgreSQL example.</a></p>
           </div>
         </article>
         <article className="mosaic-host">
