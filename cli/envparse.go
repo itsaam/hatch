@@ -40,7 +40,10 @@ var previewVariable = regexp.MustCompile(`^\$\{[A-Z_][A-Z0-9_]*\}$`)
 const previewPostgresURL = "postgresql://app:${DB_PASSWORD}@db:5432/app?schema=public"
 
 // envRedisURL detects a redis URL.
-var envRedisURL = regexp.MustCompile(`(?i)^redis://`)
+var envRedisURL = regexp.MustCompile(`^redis://`)
+
+const previewRedisURL = "redis://redis:6379"
+
 var redisConnectionURL = regexp.MustCompile(`(?i)^rediss?://`)
 
 // ParseEnvExample reads raw .env.example content and returns
@@ -107,7 +110,7 @@ func classifyEnv(key, val string) EnvEntry {
 
 	// REDIS_URL → internal redis
 	if upper == "REDIS_URL" || envRedisURL.MatchString(val) {
-		return EnvEntry{Key: key, Value: "redis://redis:6379"}
+		return EnvEntry{Key: key, Value: previewRedisURL}
 	}
 
 	// URLs dynamiques → preview URL

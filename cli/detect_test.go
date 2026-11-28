@@ -454,11 +454,16 @@ services:
     environment:
       DATABASE_URL: postgres://app:fixture@db:5432/app
       REPORTS_URL: postgres://app:fixture@external.example/app
+      CUSTOM_URL: postgres://app:fixture@custom:5432/app
       CACHE_URL: REDISS://default:fixture@cache:6379/0
   db:
-    image: postgres:16-alpine
+    image: docker.io/postgres:16-alpine
     environment:
       POSTGRES_PASSWORD: fixture
+  custom:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${SECRET_CUSTOM_PASSWORD}
 `
 	result, err := detectFromCompose(newMemFS(map[string]string{"compose.yml": fixture}), "compose.yml")
 	if err != nil {
@@ -468,9 +473,11 @@ services:
 		"app": {
 			"DATABASE_URL": "postgres://app:${DB_PASSWORD}@db:5432/app",
 			"REPORTS_URL":  "${SECRET_REPORTS_URL}",
+			"CUSTOM_URL":   "${SECRET_CUSTOM_URL}",
 			"CACHE_URL":    "${SECRET_CACHE_URL}",
 		},
-		"db": {"POSTGRES_PASSWORD": "${DB_PASSWORD}"},
+		"db":     {"POSTGRES_PASSWORD": "${DB_PASSWORD}"},
+		"custom": {"POSTGRES_PASSWORD": "${SECRET_CUSTOM_PASSWORD}"},
 	}
 	if len(result.Services) != len(want) {
 		t.Fatalf("got %d services, want %d", len(result.Services), len(want))

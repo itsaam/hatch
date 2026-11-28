@@ -5,16 +5,17 @@ import vm from 'node:vm';
 
 const html = readFileSync(new URL('../public/app/index.html', import.meta.url), 'utf8');
 
-function loadDashboard(api) {
+function loadDashboard(api, fetch) {
   const context = vm.createContext({
     window: { HATCH_API_BASE: 'https://api.example.test' },
     document: { addEventListener() {} },
-    localStorage: { getItem: () => 'test-token' },
+    localStorage: { getItem: () => 'test-token', removeItem() {} },
+    fetch,
   });
   // Load the actual dashboard functions without starting background polling.
   const script = html.split('<script>')[1].split('// boot')[0];
   vm.runInContext(script, context);
-  context.api = api;
+  if (api) context.api = api;
   context.render = () => {};
   context.showToast = () => {};
   return vm.runInContext('({ state, loadSecrets, actionDeleteSecret })', context);
@@ -53,4 +54,15 @@ test('secret deletion is bound to the repository shown by its confirmation', asy
   await app.state.modal.onConfirm();
 
   assert.deepEqual(requests, [['/api/secrets?repo=owner%2Ffirst&name=TOKEN', 'DELETE']]);
+});
+
+test('a late unauthorized response cannot clear a newer session', async () => {
+  let respond;
+  const app = loadDashboard(null, () => new Promise(resolve => { respond = resolve; }));
+  app.state.secretsRepo = 'owner/first';
+  const pending = app.loadSecrets();
+  app.state.token = 'new-test-token';
+  respond({ status: 401 });
+  await pending;
+  assert.equal(app.state.token, 'new-test-token');
 });

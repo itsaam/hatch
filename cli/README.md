@@ -81,4 +81,5 @@ secret reference to the full URL.
 For Compose conversion, a PostgreSQL URL with a password uses the same
 preview password as its matching PostgreSQL service. A URL with credentials
 for an external or unrecognized database uses a secret reference to the
-full connection URL.
+full connection URL. If the PostgreSQL service uses an explicit Hatch secret
+for its password, store the matching full URL as a secret too.

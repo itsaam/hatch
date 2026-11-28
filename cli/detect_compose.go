@@ -57,23 +57,6 @@ func detectFromCompose(fs FS, path string) (*DetectResult, error) {
 	}
 	sort.Strings(names)
 
-	postgresPasswords := make(map[string]string)
-	for name, service := range cf.Services {
-		if service.Build != nil || !isOfficialPostgresImage(service.Image) {
-			continue
-		}
-		env := normalizeEnv(service.Environment)
-		configured := strings.TrimSpace(env["POSTGRES_PASSWORD"])
-		if configured == "" || strings.TrimSpace(env["POSTGRES_PASSWORD_FILE"]) != "" {
-			continue
-		}
-		password := "${DB_PASSWORD}"
-		if previewVariable.MatchString(configured) && strings.HasPrefix(configured, "${SECRET_") {
-			password = configured
-		}
-		postgresPasswords[name] = password
-	}
-
 	// Pick main exposed service: first with a build + port mapping.
 	mainIdx := -1
 	for i, n := range names {
@@ -93,7 +76,6 @@ func detectFromCompose(fs FS, path string) (*DetectResult, error) {
 	}
 
 	services := make([]Service, 0, len(names))
-	pairedPostgres := make(map[string]bool)
 	var warnings []string
 	for i, n := range names {
 		cs := cf.Services[n]
@@ -143,13 +125,6 @@ func detectFromCompose(fs FS, path string) (*DetectResult, error) {
 		}
 
 		svc.Env = normalizeEnv(cs.Environment)
-		for key, value := range svc.Env {
-			clean, postgres := scrubValue(key, value, postgresPasswords)
-			svc.Env[key] = clean
-			if postgres != "" {
-				pairedPostgres[postgres] = true
-			}
-		}
 
 		svc.DependsOn = normalizeDependsOn(cs.DependsOn)
 
@@ -170,11 +145,7 @@ func detectFromCompose(fs FS, path string) (*DetectResult, error) {
 		services = append(services, svc)
 	}
 
-	for _, svc := range services {
-		if pairedPostgres[svc.Name] {
-			svc.Env["POSTGRES_PASSWORD"] = postgresPasswords[svc.Name]
-		}
-	}
+	scrubComposeEnvironment(services)
 
 	return &DetectResult{
 		StackName: fmt.Sprintf("docker-compose (%d services)", len(services)),
@@ -224,13 +195,49 @@ func normalizeEnv(raw interface{}) map[string]string {
 	return out
 }
 
+func scrubComposeEnvironment(services []Service) {
+	postgresPasswords := make(map[string]string)
+	for _, svc := range services {
+		if !isOfficialPostgresImage(svc.Image) {
+			continue
+		}
+		configured := strings.TrimSpace(svc.Env["POSTGRES_PASSWORD"])
+		if configured == "" || strings.TrimSpace(svc.Env["POSTGRES_PASSWORD_FILE"]) != "" {
+			continue
+		}
+		// A stored password may need URL escaping. Keep explicit Hatch secrets
+		// and require a complete secret URL instead of interpolating raw bytes.
+		if previewVariable.MatchString(configured) && strings.HasPrefix(configured, "${SECRET_") {
+			continue
+		}
+		postgresPasswords[svc.Name] = "${DB_PASSWORD}"
+	}
+
+	pairedPostgres := make(map[string]bool)
+	for _, svc := range services {
+		for key, value := range svc.Env {
+			clean, postgres := scrubValue(key, value, postgresPasswords)
+			svc.Env[key] = clean
+			if postgres != "" {
+				pairedPostgres[postgres] = true
+			}
+		}
+	}
+	for _, svc := range services {
+		if pairedPostgres[svc.Name] {
+			svc.Env["POSTGRES_PASSWORD"] = postgresPasswords[svc.Name]
+		}
+	}
+}
+
 func isOfficialPostgresImage(image string) bool {
 	name, _, _ := strings.Cut(strings.TrimSpace(image), "@")
 	if colon := strings.LastIndexByte(name, ':'); colon > strings.LastIndexByte(name, '/') {
 		name = name[:colon]
 	}
 	switch name {
-	case "postgres", "library/postgres", "docker.io/library/postgres":
+	case "postgres", "library/postgres", "docker.io/postgres", "docker.io/library/postgres",
+		"index.docker.io/postgres", "index.docker.io/library/postgres":
 		return true
 	default:
 		return false

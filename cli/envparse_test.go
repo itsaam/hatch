@@ -187,3 +187,22 @@ func TestDetectStripeOnlyAddsDummyEnv(t *testing.T) {
 		t.Errorf("yaml missing ${SECRET_STRIPE_SECRET_KEY} comment\n%s", yaml)
 	}
 }
+
+func TestRedisSecretURLDoesNotProvisionLocalRedis(t *testing.T) {
+	files := map[string]string{
+		"package.json": `{"dependencies":{"express":"^5.0.0"}}`,
+		".env.example": "REDIS_URL=rediss://:fixture@example.test/0",
+	}
+	result, err := Detect(newMemFS(files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, service := range result.Services {
+		if service.Name == "redis" {
+			t.Fatal("external Redis secret must not provision a local Redis")
+		}
+	}
+	if !strings.Contains(Generate(result), "REDIS_URL: ${SECRET_REDIS_URL}") {
+		t.Fatal("external Redis URL was not replaced by a secret reference")
+	}
+}

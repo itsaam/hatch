@@ -472,7 +472,7 @@ func (d *Deployer) build(ctx context.Context, repo string, pr int, sha, service,
 
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(resp.Body)
-		msg := scrubString(truncateTail(string(body), 800))
+		msg := truncateTail(scrubString(string(body)), 800)
 		d.finishBuildLog(ctx, logID, msg, "failed", msg)
 		return fmt.Errorf("build http %d: %s", resp.StatusCode, msg)
 	}
@@ -509,7 +509,7 @@ func (d *Deployer) build(ctx context.Context, repo string, pr int, sha, service,
 	d.finishBuildLog(ctx, logID, pretty.String(), finalStatus, streamErr)
 
 	if streamErr != "" {
-		return fmt.Errorf("build stream error: %s", scrubString(truncateTail(streamErr, 1200)))
+		return fmt.Errorf("build stream error: %s", truncateTail(scrubString(streamErr), 1200))
 	}
 	return nil
 }
