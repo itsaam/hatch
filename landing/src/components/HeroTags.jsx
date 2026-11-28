@@ -81,15 +81,18 @@ export default function HeroTags() {
           className={'floating-tag tag-' + (index + 1) + ' ' + color}
           key={label}
           style={{
-            '--tag-delay': index * 100 + 'ms',
+            '--tag-index': index,
             '--float-period': (4.6 + (index % 5) * .27) + 's',
             '--float-offset': -index * .63 + 's',
           }}
         >
           <span className="floating-drift">
             <a href={'/docs/#' + section} target="_blank" rel="noopener noreferrer">
-              <span className="floating-face"><span className="floating-label">{label}</span></span>
-              <span className="floating-square" aria-hidden="true" />
+              <span className="floating-sizer" aria-hidden="true">{label}</span>
+              <span className="floating-face">
+                <span className="floating-text-window"><span className="floating-label">{label}</span></span>
+                <span className="floating-square" aria-hidden="true" />
+              </span>
               <span className="sr-only"> (opens in a new tab)</span>
             </a>
           </span>

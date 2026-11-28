@@ -169,10 +169,11 @@
   position: absolute;
   top: var(--y);
   left: var(--x);
-  --closed-clip: inset(0 calc(100% - .6em) calc(100% - .6em) 0 round 4px);
-}
-.floating-tag:nth-child(n + 7) {
-  --closed-clip: inset(calc(100% - .6em) 0 0 calc(100% - .6em) round 4px);
+  --tag-index: 0;
+  --tag-delay: calc(var(--tag-index) * 100ms);
+  --tag-start-size: 15px;
+  --tag-open-duration: .4s;
+  --tag-expand-ease: cubic-bezier(.83, 0, .17, 1);
 }
 .floating-drift {
   display: block;
@@ -187,15 +188,33 @@
   text-decoration: none;
   translate: var(--magnet-x, 0px) var(--magnet-y, 0px);
   transition: translate .23s var(--ease), scale .12s var(--ease);
-  animation: tag-target .35s var(--tag-delay) step-end both;
+  animation: tag-target var(--tag-open-duration) var(--tag-delay) step-end both;
 }
 .floating-tag a:active { scale: .95; }
-.floating-face {
+.floating-sizer {
   display: block;
+  visibility: hidden;
   padding: 7px 10px;
+}
+.floating-face {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 100%;
+  height: 100%;
   border-radius: 4px;
   background: var(--tag-bg);
-  animation: tag-unfold .4s var(--tag-delay) var(--ease) both;
+  animation:
+    tag-expand var(--tag-open-duration) var(--tag-delay) var(--tag-expand-ease) both,
+    tag-pop .3s var(--tag-delay) var(--ease) both;
+}
+.floating-tag:nth-child(n + 7) .floating-face { inset: auto 0 0 auto; }
+.floating-text-window {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
 }
 .floating-label { display: inline-block; animation: tag-text .26s calc(var(--tag-delay) + .06s) var(--ease) both; }
 .floating-square {
@@ -205,7 +224,7 @@
   height: 14px;
   border-radius: 3px;
   background: var(--square-color, var(--tag-ink));
-  animation: tag-corner .4s var(--tag-delay) var(--ease) both;
+  animation: tag-corner var(--tag-open-duration) var(--tag-delay) var(--tag-expand-ease) both;
 }
 .floating-tag:nth-child(4n + 2) .floating-square { inset: calc(100% + 1px) 100% auto auto; }
 .floating-tag:nth-child(4n + 3) .floating-square { inset: auto auto calc(100% + 1px) 100%; }
@@ -242,13 +261,17 @@
   75% { translate: -10px 0; }
   87.5% { translate: -7px -5px; }
 }
-@keyframes tag-unfold {
-  from { opacity: 0; clip-path: var(--closed-clip); filter: blur(5px); }
-  to { opacity: 1; clip-path: inset(0 round 4px); filter: blur(0); }
+@keyframes tag-expand {
+  from { width: var(--tag-start-size); height: var(--tag-start-size); }
+  to { width: 100%; height: 100%; }
+}
+@keyframes tag-pop {
+  from { opacity: 0; scale: .75; filter: blur(5px); }
+  to { opacity: 1; scale: 1; filter: blur(0); }
 }
 @keyframes tag-target { from { pointer-events: none; } to { pointer-events: auto; } }
 @keyframes tag-text { from { opacity: 0; scale: .92; } to { opacity: 1; scale: 1; } }
-@keyframes tag-corner { from { opacity: 0; scale: 1.45; } to { opacity: 1; scale: 1; } }
+@keyframes tag-corner { from { scale: 1.45; } to { scale: 1; } }
 @keyframes accent-cycle {
   0%, 100% { --landing-accent: #b84017; }
   29%, 35% { --landing-accent: #a33952; }
@@ -273,41 +296,49 @@
   letter-spacing: -.027em;
 }
 .workflow-intro p { color: #56504c; max-width: 57ch; font-size: clamp(1rem, 1.55vw, 1.17rem); line-height: 1.35; }
-.workflow-track { --panel-height: clamp(550px, 67vh, 650px); height: calc(var(--panel-height) + 360px); }
+/* The cards are stacked only when the viewport can show the entire panel. */
 .workflow-stack {
+  position: relative;
+  isolation: isolate;
+}
+.workflow-stack, .workflow-panels {
   --panel: #cde0e6;
   --panel-ink: #00688b;
   --dots: #409db879;
-  position: sticky;
-  top: 110px;
-  isolation: isolate;
 }
-.workflow-stack.review { --panel: #f3cddd; --panel-ink: #8c214c; --dots: #b54a7966; }
-.workflow-stack.close { --panel: #d0e7d8; --panel-ink: #225a3b; --dots: #5b9f7466; }
-.workflow-stack::before, .workflow-stack::after {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  border-radius: 5px;
-  transform-origin: 10% 60%;
-  transition: transform .55s var(--ease), background-color .35s;
+.workflow-stack.review, .workflow-panels.review { --panel: #f3cddd; --panel-ink: #8c214c; --dots: #b54a7966; }
+.workflow-stack.close, .workflow-panels.close { --panel: #d0e7d8; --panel-ink: #225a3b; --dots: #5b9f7466; }
+.workflow-deck { position: relative; display: grid; min-height: var(--panel-height, 0px); }
+@media (prefers-reduced-motion: no-preference) {
+  .workflow-deck.arrived { animation: deck-arrive .56s var(--ease) both; }
 }
-.workflow-stack::before { background: #cee5d4; transform: translate(2.5%, -3%) rotate(-2.5deg); }
-.workflow-stack::after { background: #efc4d7; transform: translate(1.2%, 3%) rotate(-2deg); }
-.workflow-stack.review::after { background: #cde0e6; transform: translate(2%, 4%) rotate(2deg); }
-.workflow-stack.close::before { background: #cde0e6; transform: translate(-1%, -2%) rotate(2deg); }
+@keyframes deck-arrive { from { opacity: .66; translate: 0 17px; } to { opacity: 1; translate: 0 0; } }
 .workflow-panels {
   display: flex;
   flex-direction: column;
-  height: var(--panel-height);
+  min-width: 0;
+  grid-area: 1 / 1;
+  padding-top: var(--step-controls-height, 37px);
   border-radius: 5px;
   overflow: hidden;
   background: var(--panel);
   color: var(--panel-ink);
-  transition: background .45s, color .3s;
 }
-.step-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0 11px; padding: 8px 0; border-bottom: 1px solid currentColor; }
+.workflow-panels[aria-hidden="true"] { visibility: hidden; }
+.step-controls {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  left: 11px;
+  right: 11px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 0;
+  border-bottom: 1px solid currentColor;
+  color: var(--panel-ink);
+}
 .step-controls button {
   background: #ffffffa8;
   color: var(--panel-ink);
@@ -345,7 +376,6 @@
   border-radius: 7px;
   font: 550 clamp(.9rem, 2vw, 1.42rem)/1.3 var(--font-mono);
   overflow-wrap: anywhere;
-  animation: bubble-arrive .55s var(--ease) both;
 }
 .chat p::after {
   content: '';
@@ -364,6 +394,14 @@
 .chat p:nth-child(3) { animation-delay: .16s; }
 .chat p:nth-child(4) { animation-delay: .24s; }
 .chat code { font: inherit; }
+@media (prefers-reduced-motion: no-preference) {
+  .workflow-deck.arrived .workflow-panels[aria-hidden="false"] :is(.chat p, .example-window, .cleanup-demo) {
+    animation-name: bubble-arrive;
+    animation-duration: .55s;
+    animation-timing-function: var(--ease);
+    animation-fill-mode: both;
+  }
+}
 @keyframes bubble-arrive { from { opacity: .6; translate: 0 15px; scale: .97; } to { opacity: 1; translate: 0 0; scale: 1; } }
 .review-demo { display: flex; width: min(900px, 100%); gap: 16px; align-items: center; }
 .example-window {
@@ -372,7 +410,6 @@
   background: #fff8fb;
   border-radius: 7px;
   border: 1px solid #9d628066;
-  animation: bubble-arrive .55s var(--ease) both;
 }
 .example-window:nth-child(2) { animation-delay: .12s; }
 .example-window > p {
@@ -393,7 +430,6 @@
   background: #f5fcf5;
   border-radius: 8px;
   font: 500 clamp(.86rem, 1.8vw, 1.22rem)/1.45 var(--font-mono);
-  animation: bubble-arrive .55s var(--ease) both;
 }
 .cleanup-demo li { padding: 7px 5px; }
 .cleanup-demo li + li { border-top: 1px solid #c5ddc7; }
@@ -612,10 +648,14 @@
   .hero-actions { margin-top: 46px; }
   .landing-hero { min-height: 755px; }
   .floating-tag { font-size: clamp(.78rem, 4vw, 1.1rem); }
-  .floating-face { padding: 5px 7px; }
+  .floating-sizer { padding: 5px 7px; }
   .floating-square { width: 9px; height: 9px; }
   .floating-tag:nth-child(-n + 6) { left: 14px; }
-  .floating-tag:nth-child(n + 7) { left: auto; right: 14px; }
+  .floating-tag:nth-child(n + 7) {
+    --tag-delay: calc((var(--tag-index) - 1) * 100ms);
+    left: auto;
+    right: 14px;
+  }
   .tag-1, .tag-7 { --y: 7%; }
   .tag-2, .tag-8 { --y: 15%; }
   .tag-3, .tag-10 { --y: auto; bottom: 104px; }
@@ -625,9 +665,13 @@
   .workflow { padding-top: 58px; }
   .workflow-intro { display: block; margin-bottom: 32px; }
   .workflow-intro p { margin-top: 12px; }
-  .workflow-track, .workflow-panels { height: auto; min-height: 0; }
-  .workflow-stack { position: relative; top: auto; }
   .feature-mosaic { padding: 0; }
+}
+@media (max-width: 767px) {
+  .floating-tag { --tag-start-size: 12.5px; }
+}
+@media (max-width: 499px) {
+  .floating-tag { --tag-start-size: 10px; }
 }
 @media (max-width: 610px) {
   .hero-actions { flex-direction: column; gap: 2px; }
@@ -661,8 +705,44 @@
   }
 }
 @keyframes nav-surface { from { background: transparent; } to { background: #fff; } }
-@media (min-width: 850px) and (max-height: 759px), (prefers-reduced-motion: reduce) {
-  .workflow-track, .workflow-panels { height: auto; }
-  .workflow-stack { position: relative; top: auto; }
-  .scene-demo { min-height: 280px; }
+@media (min-width: 360px) and (min-height: 700px) and (prefers-reduced-motion: no-preference) {
+  .workflow-track {
+    --panel-height: clamp(525px, calc(100svh - 180px), 820px);
+    --step-travel: clamp(500px, 72vh, 760px);
+  }
+  .workflow-stack { --workflow-header-clearance: 110px; }
+  .workflow-track[data-pinned="true"]::after {
+    content: '';
+    display: block;
+    height: calc(var(--step-travel) * 2.45);
+  }
+  .workflow-track[data-pinned="true"] .workflow-stack { position: sticky; top: var(--workflow-pin-top); }
+  .workflow-track[data-pinned="true"] .workflow-panels {
+    --distance: calc(var(--panel-index) - var(--panel-progress, 0));
+    --behind: clamp(0, var(--distance), 2);
+    --exit: clamp(0, calc(-1 * var(--distance)), 1);
+    z-index: calc(3 - var(--panel-index));
+    visibility: visible;
+    pointer-events: none;
+    transform-origin: 30% 50%;
+    transform:
+      translateX(calc(1.3% * var(--behind) - 112% * var(--exit)))
+      translateY(calc(-15px * var(--behind)))
+      rotate(calc(-2.2deg * var(--behind) - 10deg * var(--exit)))
+      scale(calc(1 - .018 * var(--behind) - .12 * var(--exit)));
+    opacity: calc(1 - max(0, calc((var(--exit) - .72) / .28)));
+  }
+  @media (max-width: 849px) {
+    .workflow-stack { --workflow-header-clearance: 92px; }
+    .workflow-track[data-pinned="true"] .workflow-panels {
+      transform:
+        translateX(calc(.9% * var(--behind) - 112% * var(--exit)))
+        translateY(calc(-10px * var(--behind)))
+        rotate(calc(-1.5deg * var(--behind) - 8deg * var(--exit)))
+        scale(calc(1 - .018 * var(--behind) - .12 * var(--exit)));
+    }
+  }
+}
+@media (max-width: 420px) {
+  .step-controls span { display: none; }
 }
