@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import Logo from './components/Logo.jsx'
 import HeroTags from './components/HeroTags.jsx'
-import EmailCapture from './components/EmailCapture.jsx'
+import LandingFooter from './components/LandingFooter.jsx'
 import PreviewDemo from './components/PreviewDemo.jsx'
 
 const source = 'https://github.com/itsaam/hatch'
@@ -172,31 +172,8 @@ export default function App() {
         </section>
 
         <StackFeatures />
-
-        <section className="start-paths frame">
-          <h2>Hatch is open source.<br /><span>Here’s where to start.</span></h2>
-          <div className="path-track">
-            <a href="/docs/#quickstart"><h3>Configure your first preview</h3><p>Set up the GitHub App and add a config to your repo.</p><span aria-hidden="true">↗</span></a>
-            <a href="/docs/#installation"><h3>Deploy Hatch</h3><p>Use Docker Compose or Kubernetes and Argo CD.</p><span aria-hidden="true">↗</span></a>
-            <a href={source}><h3>Explore the source</h3><p>Browse the code, open an issue or contribute.</p><span aria-hidden="true">↗</span></a>
-          </div>
-        </section>
       </main>
-      <footer className="landing-footer frame">
-        <div className="footer-community">
-          <h2>Hatch is built in public.</h2>
-          <p>Follow releases and changes to the CLI, preview runtime and GitHub App.</p>
-          <EmailCapture />
-        </div>
-        <div className="footer-links">
-          <Logo />
-          <nav aria-label="Footer navigation">
-            <a href="/docs/">Docs</a>
-            <a href={source}>GitHub</a>
-            <a href={source + '/releases'}>Releases</a>
-          </nav>
-        </div>
-      </footer>
+      <LandingFooter source={source} />
     </div>
   )
 }
