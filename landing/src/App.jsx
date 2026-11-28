@@ -21,7 +21,6 @@ const projects = [
   { name: 'FastAPI + Postgres', text: 'An API with a temporary database', className: 'pink', url: 'https://github.com/itsaam/template-fastapi-postgres' },
   { name: 'Rails + Sidekiq', text: 'A Rails app and its worker', className: 'blue', url: 'https://github.com/itsaam/template-rails-sidekiq' },
 ]
-const stack = ['Docker', 'PostgreSQL', 'Kubernetes', 'BuildKit', 'Redis', 'Next.js', 'Django', 'Sidekiq', 'FastAPI']
 const sampleConfig = [
   'version: 1',
   'services:',
@@ -101,21 +100,11 @@ function Hero() {
 
 function StackFeatures() {
   return (
-    <section className="stack-section" id="deploy" aria-labelledby="stack-title">
-      <div className="stack-orbit">
-        <div className="orbit-words" data-reveal aria-hidden="true">
-          {stack.map((name, index) => <span className={'orbit-word orbit-' + index} style={{ '--order': index }} key={name}>{name}</span>)}
-        </div>
-        <div className="orbit-copy">
-          <h2 id="stack-title">Your stack, one preview</h2>
-          <p>Run an app with its databases, caches and workers.</p>
-          <a className="hero-button" href="/docs/#templates">Explore examples</a>
-        </div>
-      </div>
+    <section className="stack-section" id="deploy" aria-labelledby="deploy-title">
       <div className="feature-mosaic frame">
         <article className="mosaic-tall">
           <div className="mosaic-copy">
-            <h3>Services start together.</h3>
+            <h2 id="deploy-title">Services start together.</h2>
             <p>Declare what your app needs. Hatch starts services in dependency order inside the preview.</p>
           </div>
           <div className="mosaic-art service-art" aria-hidden="true">

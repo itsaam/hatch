@@ -266,11 +266,11 @@ EXPOSE 80</code></pre>
     </ul>
 
     <h2 id="troubleshooting">Troubleshooting</h2>
-    <h3>The bot does not start a preview</h3>
+    <h3 id="preview-command-not-starting">The bot does not start a preview</h3>
     <p>Check that the GitHub App is installed for the repository, the owner is allowed, and GitHub delivered <code>issue_comment</code> to the instance. Use the exact command as the entire comment.</p>
-    <h3>The build fails or the service cannot start</h3>
+    <h3 id="build-failures">The build fails or the service cannot start</h3>
     <p>Read the build and runtime logs. Check that the Dockerfile builds with all required files in its context. Verify the listening port, service DNS names, and health checks. On Kubernetes, also verify that the builder can reach the registry and preview pods can pull the image.</p>
-    <h3>The preview URL does not open</h3>
+    <h3 id="preview-url-not-opening">The preview URL does not open</h3>
     <p>Check <code>expose: true</code>, the service port, the wildcard DNS and the ingress or tunnel's TLS configuration. A running container alone cannot prove that the public route is reachable.</p>
 
     <h2 id="limites">Current limits</h2>

@@ -50,7 +50,7 @@ export default function PreviewDemo() {
   const stage = useRef(null)
 
   useEffect(() => {
-    const media = matchMedia('(min-width: 850px) and (prefers-reduced-motion: no-preference)')
+    const media = matchMedia('(min-width: 850px) and (min-height: 760px) and (prefers-reduced-motion: no-preference)')
     let frame
     let lastStep = 0
 

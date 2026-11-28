@@ -64,18 +64,18 @@ if (query) {
   results.hidden = false
   const terms = query.toLowerCase().split(/\s+/)
   let matches = 0
-  for (const link of toc.querySelectorAll('a')) {
-    const heading = document.getElementById(link.hash.slice(1))
-    if (!heading) continue
-    let section = heading.textContent
+  const tocLabels = new Map(Array.from(toc.querySelectorAll('a'), link => [link.hash.slice(1), link.textContent]))
+  for (const heading of document.querySelectorAll('.docs-layout article :is(h1, h2, h3)[id]')) {
+    const label = tocLabels.get(heading.id) || heading.textContent
+    let section = label + ' ' + heading.textContent
     for (let block = heading.nextElementSibling; block && !block.matches('h2, h3'); block = block.nextElementSibling) {
       section += ' ' + block.textContent
     }
     if (!terms.every(term => section.toLowerCase().includes(term))) continue
     const item = document.createElement('li')
     const result = document.createElement('a')
-    result.href = link.hash
-    result.textContent = link.textContent
+    result.href = '#' + heading.id
+    result.textContent = label
     item.append(result)
     results.querySelector('ul').append(item)
     matches += 1

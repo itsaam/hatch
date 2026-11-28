@@ -233,6 +233,14 @@ table.previews { width: 100%; border-collapse: collapse; }
   max-height: 86vh; display: flex; flex-direction: column;
   box-shadow: 0 6px 8px #2e1a1749;
 }
+dialog.modal {
+  width: calc(100% - 24px);
+  margin: auto;
+  padding: 0;
+  color: var(--text);
+}
+dialog.modal:not([open]) { display: none; }
+dialog.modal::backdrop { background: #20140f87; }
 .modal.sm { max-width: 440px; }
 .modal-head {
   padding: 18px 22px; border-bottom: 1px solid var(--border);

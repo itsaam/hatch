@@ -261,7 +261,8 @@ async function actionViewLogs(p) {
   // Cancel any previous poller / stream for safety.
   if (state.modal && state.modal._timer) clearInterval(state.modal._timer);
   if (state.modal && state.modal._abort) state.modal._abort.abort();
-  state.modal = { type: 'logs', preview: p, data: null, err: null, _timer: null, _abort: null };
+  const logView = { type: 'logs', preview: p, data: null, err: null, _timer: null, _abort: null };
+  state.modal = logView;
   render();
 
   // Builds reach a terminal state when every service is success or failed.
@@ -349,7 +350,7 @@ async function actionViewLogs(p) {
   };
 
   const refresh = async () => {
-    if (!state.modal || state.modal.type !== 'logs' || state.modal.preview !== p) return;
+    if (state.modal !== logView) return;
     let next;
     try {
       const data = await fetchLogsFor(p);
@@ -360,13 +361,14 @@ async function actionViewLogs(p) {
       } else {
         next = data;
       }
-      state.modal.err = null;
+      if (state.modal !== logView) return;
+      logView.err = null;
     } catch (e) {
-      if (!state.modal.data) { state.modal.err = e.message; render(); }
+      if (state.modal === logView && !logView.data) { logView.err = e.message; render(); }
       return;
     }
 
-    const prev = state.modal.data;
+    const prev = logView.data;
     state.modal.data = next;
 
     // Full render only when structure changed (first mount, kind flip, new
@@ -391,7 +393,7 @@ async function actionViewLogs(p) {
   // Apply a parsed payload exactly like `refresh()` would — used by both
   // the SSE stream handler and the polling fallback.
   const apply = (next) => {
-    if (!state.modal || state.modal.type !== 'logs' || state.modal.preview !== p) return;
+    if (state.modal !== logView) return;
     const prev = state.modal.data;
     state.modal.data = next;
     state.modal.err = null;
@@ -448,7 +450,7 @@ async function actionViewLogs(p) {
         }
       } catch {
         // stream died — fall back to polling if modal still open
-        if (state.modal && state.modal.type === 'logs' && state.modal.preview === p && !state.modal._timer) {
+        if (state.modal === logView && !logView._timer) {
           state.modal._timer = setInterval(refresh, 2500);
         }
       }
@@ -457,9 +459,9 @@ async function actionViewLogs(p) {
   };
 
   const streaming = await startStream();
-  if (!streaming) {
+  if (!streaming && state.modal === logView) {
     await refresh();
-    state.modal._timer = setInterval(refresh, 2500);
+    if (state.modal === logView) logView._timer = setInterval(refresh, 2500);
   }
 }
 
@@ -802,6 +804,7 @@ function viewPreviews() {
             }),
             h('button', {
               class: 'btn-icon', title: 'View logs',
+              'data-preview-logs': p.repo_full_name + '#' + p.pr_number,
               onClick: () => actionViewLogs(p), html: svgIcon('logs'),
             }),
             h('button', {
@@ -954,6 +957,10 @@ function viewModal() {
       if (state.modal && state.modal._abort) state.modal._abort.abort();
       state.modal = null;
       render();
+      const key = preview.repo_full_name + '#' + preview.pr_number;
+      const trigger = Array.from(document.querySelectorAll('[data-preview-logs]'))
+        .find(button => button.dataset.previewLogs === key);
+      trigger?.focus();
     };
 
     const copyText = async (text, btn) => {
@@ -1024,8 +1031,17 @@ function viewModal() {
       ? h('span', { class: 'sub kind-tag', style: 'margin-left:8px;opacity:0.7' }, data.kind === 'build' ? 'build logs' : 'runtime logs')
       : null;
 
-    return h('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target === e.currentTarget) closeModal(); } },
-      h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'logs-heading', 'data-modal': 'logs' },
+    return h('dialog', {
+      class: 'modal', 'aria-labelledby': 'logs-heading', 'data-modal': 'logs',
+      onCancel: (event) => { event.preventDefault(); closeModal(); },
+      onClick: (event) => {
+        if (event.target !== event.currentTarget) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+          closeModal();
+        }
+      },
+    },
         h('div', { class: 'modal-head' },
           h('div', {},
             h('h3', { id: 'logs-heading' }, `Logs — ${preview.repo_full_name} #${preview.pr_number}`, kindTag),
@@ -1034,7 +1050,6 @@ function viewModal() {
           h('button', { class: 'btn-icon', 'aria-label': 'Close logs', onClick: closeModal, html: svgIcon('close') }),
         ),
         h('div', { class: 'modal-body' }, body),
-      ),
     );
   }
 
@@ -1138,7 +1153,10 @@ function render() {
   ));
 
   const modal = viewModal();
-  if (modal) root.appendChild(modal);
+  if (modal) {
+    root.appendChild(modal);
+    if (modal instanceof HTMLDialogElement) modal.showModal();
+  }
 
   const toasts = viewToasts();
   if (toasts) root.appendChild(toasts);
@@ -1146,7 +1164,7 @@ function render() {
 
 // ESC to close modal
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && state.modal) { state.modal = null; render(); }
+  if (e.key === 'Escape' && state.modal && state.modal.type !== 'logs') { state.modal = null; render(); }
 });
 
 // boot
