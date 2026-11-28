@@ -8,170 +8,28 @@
 <link rel="icon" href="/favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
-<style>
-:root {
-  --bg: #0F0D0A;
-  --surface: #161310;
-  --surface-2: #1D1915;
-  --text: #F5EFE6;
-  --text-mute: #A89D8A;
-  --text-faint: #6E6355;
-  --border: rgba(245, 239, 230, 0.08);
-  --border-strong: rgba(245, 239, 230, 0.16);
-  --accent: #FF7A3D;
-  --accent-2: #E9D8A6;
-  --font-display: 'Inter', system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
-  --font-serif: 'Instrument Serif', serif;
-  color-scheme: dark;
-}
-* { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
-body {
-  margin: 0; background: var(--bg); color: var(--text);
-  font-family: var(--font-display); font-size: 15px; line-height: 1.65;
-  -webkit-font-smoothing: antialiased;
-}
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; text-underline-offset: 3px; }
-code {
-  font-family: var(--font-mono); font-size: 0.86em;
-  background: var(--surface-2); padding: 2px 7px; border-radius: 5px;
-  color: var(--accent-2);
-}
-pre {
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 10px; padding: 20px 24px;
-  overflow-x: auto; line-height: 1.55;
-  font-family: var(--font-mono); font-size: 13px;
-  color: var(--text);
-}
-pre code { background: none; padding: 0; color: inherit; font-size: inherit; }
-.k { color: #FFB37A; }     /* keys */
-.s { color: #E9D8A6; }     /* strings */
-.c { color: var(--text-faint); font-style: italic; } /* comments */
-.n { color: #BB9BFF; }     /* numbers */
-h1, h2, h3 { font-weight: 700; letter-spacing: -0.02em; margin-top: 0; }
-h1 { font-size: clamp(36px, 5vw, 56px); line-height: 1.05; margin-bottom: 8px; }
-h2 { font-size: clamp(24px, 3vw, 32px); margin-top: 60px; margin-bottom: 16px; }
-h3 { font-size: 18px; margin-top: 36px; margin-bottom: 10px; color: var(--accent-2); }
-p { margin: 0 0 1rem; color: var(--text-mute); }
-ul { color: var(--text-mute); padding-left: 20px; }
-li { margin: .35rem 0; }
-hr { border: 0; height: 1px; background: var(--border); margin: 60px 0; }
-
-header.top {
-  position: fixed; top: 0; left: 0; right: 0; z-index: 50;
-  padding: 18px var(--pad, 24px);
-  display: flex; justify-content: space-between; align-items: center;
-  backdrop-filter: blur(12px);
-  background: linear-gradient(180deg, rgba(15,13,10,.8), rgba(15,13,10,0));
-  border-bottom: 1px solid var(--border);
-}
-header.top .logo {
-  font-family: var(--font-display); font-weight: 800;
-  color: var(--accent); letter-spacing: -0.03em; font-size: 20px;
-}
-header.top .logo:hover { text-decoration: none; filter: brightness(1.1); }
-header.top .nav { display: flex; gap: 20px; align-items: center; }
-header.top .nav a {
-  font-family: var(--font-mono); font-size: 12px;
-  letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--text-mute); padding: 6px 12px;
-  border-radius: 999px; border: 1px solid var(--border);
-  transition: all .2s ease;
-}
-header.top .nav a:hover {
-  color: var(--text); border-color: var(--border-strong);
-  text-decoration: none;
-}
-header.top .nav a.active { color: var(--text); border-color: var(--border-strong); }
-
-.layout {
-  display: grid;
-  grid-template-columns: 260px 1fr;
-  gap: 60px; max-width: 1200px;
-  margin: 0 auto; padding: 120px 32px 80px;
-}
-aside.toc {
-  position: sticky; top: 100px; align-self: start;
-  max-height: calc(100vh - 120px); overflow-y: auto;
-  padding-right: 12px;
-}
-aside.toc .group { margin-bottom: 24px; }
-aside.toc .group-title {
-  font-family: var(--font-mono); font-size: 11px;
-  letter-spacing: 0.1em; text-transform: uppercase;
-  color: var(--text-faint); margin-bottom: 8px;
-}
-aside.toc ul { list-style: none; padding: 0; margin: 0; }
-aside.toc li { margin: 0; }
-aside.toc a {
-  display: block; padding: 6px 10px; border-radius: 6px;
-  font-size: 13px; color: var(--text-mute);
-  transition: all .15s ease;
-}
-aside.toc a:hover {
-  color: var(--text); background: var(--surface); text-decoration: none;
-}
-
-article { min-width: 0; }
-article [id] { scroll-margin-top: 88px; }
-article > p:first-of-type { font-size: 18px; color: var(--text); }
-.lead { color: var(--text-mute); font-size: 17px; }
-
-.callout {
-  border-left: 3px solid var(--accent);
-  background: rgba(255, 122, 61, 0.05);
-  padding: 16px 20px; border-radius: 0 8px 8px 0;
-  margin: 24px 0; color: var(--text-mute);
-}
-.callout strong { color: var(--text); }
-.callout.warn { border-left-color: #E9D8A6; background: rgba(233, 216, 166, 0.05); }
-
-table { width: 100%; border-collapse: collapse; margin: 20px 0; font-size: 14px; }
-th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--border); }
-th { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-faint); }
-td { color: var(--text-mute); vertical-align: top; }
-td code { white-space: nowrap; }
-
-.pill {
-  display: inline-block; padding: 2px 8px; border-radius: 999px;
-  font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.05em;
-  text-transform: uppercase; border: 1px solid var(--border-strong);
-  color: var(--text-mute); margin-left: 8px;
-}
-.pill.ok { color: #7FD99C; border-color: rgba(127, 217, 156, 0.3); }
-.pill.warn { color: #E9D8A6; border-color: rgba(233, 216, 166, 0.3); }
-
-footer.foot {
-  border-top: 1px solid var(--border);
-  margin-top: 80px; padding: 40px 32px;
-  text-align: center; font-family: var(--font-mono);
-  font-size: 12px; color: var(--text-faint);
-}
-footer.foot a { color: var(--text-mute); }
-
-@media (max-width: 900px) {
-  .layout { grid-template-columns: 1fr; padding: 100px 20px 60px; }
-  aside.toc { position: static; max-height: none; overflow: visible; margin-bottom: 20px; }
-  aside.toc .group { display: inline-block; margin-right: 20px; vertical-align: top; }
-}
-</style>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=EB+Garamond:wght@400;500&family=Inter:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/ui/theme.css">
+<link rel="stylesheet" href="/ui/docs.css">
+<script type="module" src="/ui/docs.js"></script>
 </head>
 <body>
-<header class="top">
-  <a href="/" class="logo">HATCH</a>
-  <nav class="nav" aria-label="Main navigation">
-    <a href="/">Home</a>
-    <a href="/docs/" class="active" aria-current="page">Docs</a>
-    <a href="https://github.com/itsaam/hatch" target="_blank" rel="noopener">GitHub</a>
-  </nav>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="site-bar">
+    <a href="/" class="wordmark" aria-label="Hatch home"><img src="/favicon.svg" alt="" width="32" height="32">Hatch</a>
+    <nav class="site-nav" aria-label="Main navigation">
+      <a href="/docs/" aria-current="page">Docs</a>
+      <a class="nav-source" href="https://github.com/itsaam/hatch">GitHub</a>
+      <a class="nav-action" href="/app/">Dashboard <span aria-hidden="true">↗</span></a>
+    </nav>
+  </div>
 </header>
 
-<div class="layout">
-  <aside class="toc" aria-label="On this page">
+<main class="docs-layout" id="main">
+  <details class="doc-toc" open>
+    <summary>On this page</summary>
+    <nav aria-label="On this page">
     <div class="group">
       <div class="group-title">Get started</div>
       <ul>
@@ -215,11 +73,24 @@ footer.foot a { color: var(--text-mute); }
         <li><a href="#limites">Current limits</a></li>
       </ul>
     </div>
-  </aside>
+    </nav>
+  </details>
 
   <article>
+    <div class="docs-intro">
     <h1 id="intro">Hatch documentation</h1>
     <p class="lead">Hatch runs temporary previews for GitHub pull requests on your infrastructure. A preview can include your app, database, cache and workers. Hatch posts the preview link on the PR.</p>
+    </div>
+
+    <form class="doc-search-form" action="/docs/" role="search">
+      <label class="sr-only" for="doc-query">Find in docs</label>
+      <input id="doc-query" name="q" type="search" placeholder="Find in docs" required>
+      <button type="submit">Search</button>
+    </form>
+    <section class="doc-results" aria-label="Search results" hidden>
+      <p role="status"></p>
+      <ul></ul>
+    </section>
 
     <h2 id="installation">Deploy Hatch</h2>
     <ul>
@@ -244,6 +115,8 @@ services:
       <li>Wait for Hatch to post the preview link. Comment again after pushing a commit to update the preview. Closing the PR removes the preview.</li>
     </ol>
 
+    <p>On an owner-only instance like Sunny, the bot asks the repository owner to confirm the exact commit. See <a href="#previews">preview triggers</a>.</p>
+
     <h3 id="github-app">GitHub App permissions</h3>
     <p>For a self-hosted GitHub App, give the app read access to Contents and Pull requests, and read and write access to Issues so it can post and update PR comments. Subscribe to <code>pull_request</code> and <code>issue_comment</code> and use <code>/api/github/webhook</code> on your Hatch API. See <a href="https://docs.github.com/en/webhooks/webhook-events-and-payloads#issue_comment">GitHub's webhook reference</a>.</p>
 
@@ -253,7 +126,9 @@ services:
     <h2 id="cli">Generate a configuration with the CLI</h2>
     <p>Run this at the root of your repository to preview the generated configuration:</p>
 <pre><code data-language="shell">npx @hatchpr/cli init --dry-run</code></pre>
-    <p>Run <code>npx @hatchpr/cli init</code> to write the file. Use <code>--output</code> to choose a path, <code>--verbose</code> for detection details, or <code>--force</code> to overwrite an existing file. Review the generated configuration before committing it. For tooling that parses stdout, use the <a href="https://github.com/itsaam/hatch/tree/main/cli#from-source-with-go">source build</a> if you have CLI <code>v0.1.4</code>, which mixes progress text with the YAML.</p>
+    <p>Run <code>npx @hatchpr/cli init</code> to write the file. Use <code>--output</code> to choose a path, <code>--verbose</code> for detection details, or <code>--force</code> to overwrite an existing file. Review the generated configuration before committing it.</p>
+    <p>To ask a coding agent to generate the configuration for your repository, print a prompt with:</p>
+<pre><code data-language="shell">npx @hatchpr/cli init --ai</code></pre>
 
     <h2 id="templates">Templates</h2>
     <p>Start from a sample repository under an owner allowed by your Hatch instance:</p>
@@ -301,7 +176,7 @@ services:
         <tr><td><code>@hatchpr stop</code></td><td>Remove the current preview.</td></tr>
       </tbody>
     </table>
-    <p>The PR author or a repository collaborator can request a preview. A push or a bare mention will not start one in the default <code>mention</code> mode.</p>
+    <p>In the shared repository policy, the PR author or a repository collaborator can request a preview. In the owner-only policy, the owner confirms the specific commit with <code>@hatchpr preview FULL_COMMIT_SHA</code>. The default <code>mention</code> trigger requires the preview command.</p>
     <p>To build automatically when a PR opens, reopens or receives a new commit, add this optional block to your configuration:</p>
 <pre><code data-language="yaml">previews:
   trigger: auto
@@ -402,10 +277,10 @@ EXPOSE 80</code></pre>
     <p>Preview databases are temporary and can be recreated on redeploy. Kubernetes capacity is limited by the configured preview namespaces, their quotas and builder availability.</p>
     <p><a href="https://github.com/itsaam/hatch/issues/new" target="_blank" rel="noopener">Report a problem</a></p>
   </article>
-</div>
+</main>
 
-<footer class="foot">
-  HATCH · <a href="https://hatchpr.dev">hatchpr.dev</a> · Self-hosted PR previews
+<footer class="docs-footer">
+  <a href="/">Hatch</a> · <a href="https://github.com/itsaam/hatch">Source</a> · <a href="https://github.com/itsaam/hatch/issues">Report a problem</a>
 </footer>
 </body>
 </html>
