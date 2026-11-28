@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,379 +9,9 @@
 <link rel="icon" href="/favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<style>
-:root {
-  --bg: #0F0D0A;
-  --surface: #161310;
-  --surface-2: #1D1915;
-  --surface-3: #241F1A;
-  --text: #F5EFE6;
-  --text-mute: #A89D8A;
-  --text-faint: #6E6355;
-  --border: rgba(245, 239, 230, 0.08);
-  --border-strong: rgba(245, 239, 230, 0.16);
-  --accent: #FF7A3D;
-  --accent-2: #E9D8A6;
-  --green: #7FD99C;
-  --red: #E57373;
-  --font-display: 'Inter', system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
-  color-scheme: dark;
-}
-* { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; }
-body {
-  background: var(--bg); color: var(--text);
-  font-family: var(--font-display); font-size: 14px; line-height: 1.55;
-  -webkit-font-smoothing: antialiased;
-  min-height: 100vh;
-}
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; text-underline-offset: 3px; }
-button {
-  font-family: inherit; cursor: pointer; border: none; background: none; color: inherit;
-}
-button:focus-visible, input:focus-visible, a:focus-visible {
-  outline: 2px solid var(--accent); outline-offset: 2px;
-}
-input {
-  font-family: inherit; color: var(--text);
-  background: var(--surface); border: 1px solid var(--border-strong);
-  padding: 10px 14px; border-radius: 8px; font-size: 14px;
-}
-input:focus { border-color: var(--accent); outline: none; }
-code {
-  font-family: var(--font-mono); font-size: 0.85em;
-  background: var(--surface-2); padding: 2px 6px; border-radius: 4px;
-  color: var(--accent-2);
-}
-
-/* ---------- topbar ---------- */
-header.top {
-  position: sticky; top: 0; z-index: 50;
-  padding: 16px 28px;
-  display: flex; justify-content: space-between; align-items: center;
-  backdrop-filter: blur(12px);
-  background: linear-gradient(180deg, rgba(15,13,10,.92), rgba(15,13,10,.78));
-  border-bottom: 1px solid var(--border);
-}
-.top .logo {
-  font-family: var(--font-display); font-weight: 800;
-  color: var(--accent); letter-spacing: -0.03em; font-size: 20px;
-}
-.top .logo:hover { text-decoration: none; filter: brightness(1.15); }
-.top .nav { display: flex; gap: 10px; align-items: center; }
-.top .nav a, .top .nav button {
-  font-family: var(--font-mono); font-size: 11px;
-  letter-spacing: 0.1em; text-transform: uppercase;
-  color: var(--text-mute); padding: 7px 13px;
-  border-radius: 999px; border: 1px solid var(--border);
-  transition: color .2s, border-color .2s, background .2s;
-}
-.top .nav a:hover, .top .nav button:hover {
-  color: var(--text); border-color: var(--border-strong); text-decoration: none;
-}
-.top .nav a.active { color: var(--text); border-color: var(--accent); background: rgba(255,122,61,0.08); }
-
-/* ---------- layout ---------- */
-main { max-width: 1280px; margin: 0 auto; padding: 36px 28px 80px; }
-.page-head { margin-bottom: 28px; display: flex; justify-content: space-between; align-items: end; gap: 16px; flex-wrap: wrap; }
-.page-head h1 {
-  font-size: 32px; font-weight: 700; letter-spacing: -0.02em;
-  margin: 0 0 4px; line-height: 1.1;
-}
-.page-head p { color: var(--text-mute); margin: 0; font-size: 14px; }
-
-/* ---------- tabs (filters) ---------- */
-.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 20px; }
-.tab {
-  font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em;
-  text-transform: uppercase; color: var(--text-mute);
-  padding: 8px 14px; border-radius: 999px;
-  border: 1px solid var(--border); background: transparent;
-  transition: all .18s ease;
-}
-.tab:hover { color: var(--text); border-color: var(--border-strong); }
-.tab.active { color: var(--bg); background: var(--accent); border-color: var(--accent); font-weight: 600; }
-.tab .count {
-  margin-left: 6px; font-size: 10px; opacity: 0.7;
-  padding: 1px 6px; border-radius: 999px;
-  background: rgba(245,239,230,0.06);
-}
-.tab.active .count { background: rgba(15,13,10,0.25); opacity: 0.9; }
-.previews-toolbar {
-  display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
-  margin-bottom: 20px;
-}
-.previews-toolbar .tabs { margin-bottom: 0; }
-.previews-toolbar .search {
-  flex: 1; min-width: 200px; max-width: 320px; margin-left: auto;
-  font-family: var(--font-mono); font-size: 12px;
-}
-
-/* ---------- previews table / cards ---------- */
-.card {
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 12px; overflow: hidden;
-}
-table.previews { width: 100%; border-collapse: collapse; }
-.previews th, .previews td {
-  text-align: left; padding: 14px 18px; border-bottom: 1px solid var(--border);
-  vertical-align: middle;
-}
-.previews th {
-  font-family: var(--font-mono); font-size: 10px;
-  text-transform: uppercase; letter-spacing: 0.1em;
-  color: var(--text-faint); font-weight: 500;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--border-strong);
-}
-.previews tbody tr { transition: background .15s ease; }
-.previews tbody tr:hover { background: var(--surface-2); }
-.previews tbody tr:last-child td { border-bottom: none; }
-.previews td.repo {
-  font-weight: 600; color: var(--text);
-}
-.previews td.repo .pr-num {
-  color: var(--accent); font-family: var(--font-mono); font-weight: 500;
-  margin-left: 4px;
-}
-.previews td.meta { color: var(--text-mute); font-family: var(--font-mono); font-size: 12px; }
-.previews td.meta .branch { color: var(--accent-2); }
-.previews td.url a {
-  font-family: var(--font-mono); font-size: 12px;
-  display: inline-flex; align-items: center; gap: 6px;
-}
-.previews td.when { color: var(--text-faint); font-size: 12px; font-family: var(--font-mono); white-space: nowrap; }
-
-/* ---------- status badges ---------- */
-.badge {
-  display: inline-flex; align-items: center; gap: 6px;
-  font-family: var(--font-mono); font-size: 10px; font-weight: 500;
-  letter-spacing: 0.08em; text-transform: uppercase;
-  padding: 4px 10px; border-radius: 999px;
-  border: 1px solid var(--border-strong);
-  color: var(--text-mute); background: transparent;
-  white-space: nowrap;
-}
-.badge::before {
-  content: ''; width: 6px; height: 6px; border-radius: 50%;
-  background: currentColor;
-}
-.badge.running { color: var(--green); border-color: rgba(127,217,156,0.32); background: rgba(127,217,156,0.06); }
-.badge.running::before { box-shadow: 0 0 8px currentColor; animation: pulse 1.8s ease-in-out infinite; }
-.badge.building { color: var(--accent); border-color: rgba(255,122,61,0.32); background: rgba(255,122,61,0.06); }
-.badge.building::before { animation: pulse 1.2s ease-in-out infinite; }
-.badge.failed { color: var(--red); border-color: rgba(229,115,115,0.32); background: rgba(229,115,115,0.06); }
-.badge.expired { color: var(--text-faint); border-color: var(--border); }
-@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.45; } }
-@media (prefers-reduced-motion: reduce) { .badge::before { animation: none !important; } }
-
-/* ---------- row actions ---------- */
-.actions { display: flex; gap: 6px; justify-content: flex-end; }
-.btn-icon {
-  width: 30px; height: 30px;
-  display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 7px; border: 1px solid var(--border);
-  color: var(--text-mute); background: transparent;
-  transition: all .15s ease;
-}
-.btn-icon:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-2); }
-.btn-icon.danger:hover { color: var(--red); border-color: rgba(229,115,115,0.4); background: rgba(229,115,115,0.06); }
-.btn-icon.disabled { color: var(--text-faint); opacity: 0.4; pointer-events: none; }
-.btn-icon svg { width: 14px; height: 14px; }
-
-/* ---------- toasts ---------- */
-.toast-stack {
-  position: fixed; right: 24px; bottom: 24px; z-index: 200;
-  display: flex; flex-direction: column; gap: 10px;
-  pointer-events: none;
-}
-.toast {
-  pointer-events: auto;
-  padding: 12px 18px; border-radius: 10px;
-  background: var(--surface-2); color: var(--text);
-  border: 1px solid var(--border-strong);
-  font-size: 14px; font-weight: 500;
-  box-shadow: 0 12px 40px rgba(0,0,0,0.4);
-  animation: toast-in .25s ease;
-  max-width: 380px;
-}
-.toast.success { border-color: rgba(127,217,156,0.4); color: var(--green); }
-.toast.error { border-color: rgba(229,115,115,0.4); color: var(--red); }
-.toast.info { border-color: var(--border-strong); }
-@keyframes toast-in {
-  from { transform: translateY(20px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
-@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
-
-/* ---------- buttons ---------- */
-.btn {
-  display: inline-flex; align-items: center; gap: 8px;
-  font-family: var(--font-display); font-size: 13px; font-weight: 500;
-  padding: 9px 16px; border-radius: 8px;
-  border: 1px solid var(--border-strong); background: var(--surface-2);
-  color: var(--text);
-  transition: all .18s ease;
-}
-.btn:hover { background: var(--surface-3); border-color: var(--accent); }
-.btn.primary {
-  background: var(--accent); color: var(--bg); border-color: var(--accent);
-  font-weight: 600;
-}
-.btn.primary:hover { filter: brightness(1.1); }
-.btn.danger { border-color: rgba(229,115,115,0.4); color: var(--red); }
-.btn.danger:hover { background: rgba(229,115,115,0.08); border-color: var(--red); }
-
-/* ---------- empty / loading ---------- */
-.state {
-  padding: 80px 40px; text-align: center; color: var(--text-mute);
-}
-.state .ico { font-size: 32px; margin-bottom: 12px; color: var(--text-faint); }
-.state .title { font-size: 16px; color: var(--text); margin-bottom: 6px; font-weight: 600; }
-.state .sub { font-size: 13px; color: var(--text-mute); }
-.spinner {
-  width: 28px; height: 28px; border-radius: 50%;
-  border: 2px solid var(--border); border-top-color: var(--accent);
-  animation: spin 0.8s linear infinite; margin: 0 auto 16px;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
-
-/* ---------- modal ---------- */
-.modal-backdrop {
-  position: fixed; inset: 0; z-index: 100;
-  background: rgba(15, 13, 10, 0.78);
-  backdrop-filter: blur(6px);
-  display: flex; align-items: center; justify-content: center;
-  padding: 24px;
-  animation: fadeIn .18s ease;
-}
-@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-.modal {
-  background: var(--surface); border: 1px solid var(--border-strong);
-  border-radius: 14px; width: 100%; max-width: 900px;
-  max-height: 86vh; display: flex; flex-direction: column;
-  box-shadow: 0 24px 80px rgba(0,0,0,0.6);
-}
-.modal.sm { max-width: 440px; }
-.modal-head {
-  padding: 18px 22px; border-bottom: 1px solid var(--border);
-  display: flex; justify-content: space-between; align-items: center; gap: 12px;
-}
-.modal-head h3 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
-.modal-head .sub { color: var(--text-mute); font-family: var(--font-mono); font-size: 12px; margin-top: 2px; }
-.modal-body { padding: 22px; overflow-y: auto; flex: 1; }
-.modal-body .logs {
-  background: #0a0806; border: 1px solid var(--border);
-  border-radius: 8px; padding: 16px;
-  font-family: var(--font-mono); font-size: 12px; line-height: 1.55;
-  color: var(--text-mute); white-space: pre-wrap; word-break: break-word;
-  max-height: 60vh; overflow-y: auto;
-}
-.modal-foot { padding: 14px 22px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
-.build-logs { display: flex; flex-direction: column; gap: 18px; }
-.build-svc .build-svc-head {
-  display: flex; align-items: center; justify-content: space-between;
-  margin-bottom: 8px;
-}
-.build-svc .build-svc-head .mono {
-  font-family: var(--font-mono); font-size: 12px; color: var(--text);
-  letter-spacing: 0.3px;
-}
-.build-svc .row-right { display: flex; align-items: center; gap: 8px; }
-.log-block { display: flex; flex-direction: column; gap: 8px; }
-.log-block-head {
-  display: flex; align-items: center; justify-content: space-between;
-}
-.copy-btn {
-  background: transparent; border: 1px solid var(--border-strong);
-  color: var(--text-mute); border-radius: 6px; padding: 3px 10px;
-  font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.3px;
-  text-transform: uppercase; cursor: pointer;
-  transition: all 0.15s var(--ease);
-}
-.copy-btn:hover { color: var(--text); border-color: var(--text-faint); }
-.copy-btn.ok { color: var(--green); border-color: rgba(127,217,156,0.4); }
-.build-svc .build-err {
-  background: rgba(229,115,115,0.06); border: 1px solid rgba(229,115,115,0.32);
-  color: var(--red); border-radius: 6px; padding: 10px 12px;
-  font-family: var(--font-mono); font-size: 12px; margin-bottom: 8px;
-  white-space: pre-wrap; word-break: break-word;
-}
-
-/* ---------- login ---------- */
-.login-wrap {
-  min-height: 100vh; display: flex; align-items: center; justify-content: center;
-  padding: 24px;
-}
-.login-card {
-  width: 100%; max-width: 420px;
-  background: var(--surface); border: 1px solid var(--border-strong);
-  border-radius: 16px; padding: 36px 32px;
-  box-shadow: 0 24px 80px rgba(0,0,0,0.5);
-}
-.login-card .brand {
-  font-family: var(--font-display); font-weight: 800; font-size: 28px;
-  letter-spacing: -0.03em; color: var(--accent); margin-bottom: 4px;
-}
-.login-card h2 { font-size: 18px; margin: 0 0 6px; font-weight: 600; letter-spacing: -0.01em; }
-.login-card p { color: var(--text-mute); font-size: 13px; margin: 0 0 24px; }
-.login-card label {
-  display: block; font-family: var(--font-mono); font-size: 10px;
-  text-transform: uppercase; letter-spacing: 0.1em;
-  color: var(--text-faint); margin-bottom: 8px;
-}
-.login-card input { width: 100%; }
-.login-card .err {
-  margin-top: 12px; color: var(--red); font-size: 12px;
-  font-family: var(--font-mono);
-}
-.login-card .btn { width: 100%; justify-content: center; margin-top: 16px; }
-
-/* ---------- secrets ---------- */
-.secrets-head {
-  display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
-  margin-bottom: 20px;
-}
-.secrets-head input { flex: 1; min-width: 200px; max-width: 400px; }
-.secrets-list { list-style: none; padding: 0; margin: 0; }
-.secret-item {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 14px 18px; border-bottom: 1px solid var(--border);
-  transition: background .15s ease;
-}
-.secret-item:hover { background: var(--surface-2); }
-.secret-item:last-child { border-bottom: none; }
-.secret-item .name {
-  font-family: var(--font-mono); font-size: 13px; color: var(--text);
-}
-.secret-item .value-hint {
-  font-family: var(--font-mono); font-size: 11px; color: var(--text-faint);
-  margin-left: 12px;
-}
-
-/* ---------- form ---------- */
-.field { margin-bottom: 16px; }
-.field label {
-  display: block; font-family: var(--font-mono); font-size: 10px;
-  text-transform: uppercase; letter-spacing: 0.1em;
-  color: var(--text-faint); margin-bottom: 8px;
-}
-.field input { width: 100%; }
-
-/* ---------- responsive ---------- */
-@media (max-width: 720px) {
-  main { padding: 24px 16px 60px; }
-  header.top { padding: 14px 16px; }
-  .page-head h1 { font-size: 24px; }
-  .previews th, .previews td { padding: 10px 12px; }
-  .previews .hide-sm { display: none; }
-  .top .nav a, .top .nav button { padding: 6px 10px; font-size: 10px; }
-}
-</style>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=EB+Garamond:wght@400;500&family=Inter:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/ui/theme.css">
+<link rel="stylesheet" href="/ui/dashboard.css">
 </head>
 <body>
 <div id="root"></div>
@@ -631,7 +261,8 @@ async function actionViewLogs(p) {
   // Cancel any previous poller / stream for safety.
   if (state.modal && state.modal._timer) clearInterval(state.modal._timer);
   if (state.modal && state.modal._abort) state.modal._abort.abort();
-  state.modal = { type: 'logs', preview: p, data: null, err: null, _timer: null, _abort: null };
+  const logView = { type: 'logs', preview: p, data: null, err: null, _timer: null, _abort: null };
+  state.modal = logView;
   render();
 
   // Builds reach a terminal state when every service is success or failed.
@@ -680,7 +311,7 @@ async function actionViewLogs(p) {
     if (next.kind === 'runtime') {
       const pre = modal.querySelector('[data-role="runtime-logs"]');
       if (!pre) return false;
-      const text = next.logs || '(vide)';
+      const text = next.logs || '(empty)';
       if (pre.textContent !== text) autoScroll(pre, () => { pre.textContent = text; });
       return true;
     }
@@ -706,7 +337,7 @@ async function actionViewLogs(p) {
           }
         }
         if (out) {
-          const text = svc.output || '(stream vide)';
+          const text = svc.output || '(no output yet)';
           if (out.textContent !== text) autoScroll(out, () => { out.textContent = text; });
         }
       }
@@ -719,7 +350,7 @@ async function actionViewLogs(p) {
   };
 
   const refresh = async () => {
-    if (!state.modal || state.modal.type !== 'logs' || state.modal.preview !== p) return;
+    if (state.modal !== logView) return;
     let next;
     try {
       const data = await fetchLogsFor(p);
@@ -730,13 +361,14 @@ async function actionViewLogs(p) {
       } else {
         next = data;
       }
-      state.modal.err = null;
+      if (state.modal !== logView) return;
+      logView.err = null;
     } catch (e) {
-      if (!state.modal.data) { state.modal.err = e.message; render(); }
+      if (state.modal === logView && !logView.data) { logView.err = e.message; render(); }
       return;
     }
 
-    const prev = state.modal.data;
+    const prev = logView.data;
     state.modal.data = next;
 
     // Full render only when structure changed (first mount, kind flip, new
@@ -761,7 +393,7 @@ async function actionViewLogs(p) {
   // Apply a parsed payload exactly like `refresh()` would — used by both
   // the SSE stream handler and the polling fallback.
   const apply = (next) => {
-    if (!state.modal || state.modal.type !== 'logs' || state.modal.preview !== p) return;
+    if (state.modal !== logView) return;
     const prev = state.modal.data;
     state.modal.data = next;
     state.modal.err = null;
@@ -818,7 +450,7 @@ async function actionViewLogs(p) {
         }
       } catch {
         // stream died — fall back to polling if modal still open
-        if (state.modal && state.modal.type === 'logs' && state.modal.preview === p && !state.modal._timer) {
+        if (state.modal === logView && !logView._timer) {
           state.modal._timer = setInterval(refresh, 2500);
         }
       }
@@ -827,20 +459,20 @@ async function actionViewLogs(p) {
   };
 
   const streaming = await startStream();
-  if (!streaming) {
+  if (!streaming && state.modal === logView) {
     await refresh();
-    state.modal._timer = setInterval(refresh, 2500);
+    if (state.modal === logView) logView._timer = setInterval(refresh, 2500);
   }
 }
 
 function actionRedeploy(p) {
   showConfirm({
     title: 'Redeploy',
-    message: `Relancer le deploy de ${p.repo_full_name} #${p.pr_number} ?`,
+    message: `Redeploy ${p.repo_full_name} #${p.pr_number}?`,
     onConfirm: async () => {
       try {
         await api(`/api/previews/${encodeURIComponent(p.repo_full_name.split('/')[0])}/${encodeURIComponent(p.repo_full_name.split('/')[1])}/${p.pr_number}/redeploy`, { method: 'POST' });
-        showToast('Redeploy lancé', 'success');
+        showToast('Redeploy requested', 'success');
         await loadPreviews();
       } catch (e) {
         showToast('Redeploy failed: ' + e.message, 'error');
@@ -852,7 +484,7 @@ function actionRedeploy(p) {
 function actionStop(p) {
   showConfirm({
     title: 'Stop & destroy',
-    message: `Stopper ${p.repo_full_name} #${p.pr_number} ?\n\nContainers, network et DB seront supprimés.`,
+    message: `Stop ${p.repo_full_name} #${p.pr_number}?\n\nThe preview and its temporary data will be removed.`,
     danger: true,
     onConfirm: async () => {
       // Optimistic update: retire la row tout de suite.
@@ -865,7 +497,7 @@ function actionStop(p) {
       }
       try {
         const result = await api(`/api/previews/${encodeURIComponent(p.repo_full_name.split('/')[0])}/${encodeURIComponent(p.repo_full_name.split('/')[1])}/${p.pr_number}`, { method: 'DELETE' });
-        showToast(result.queued ? 'Suppression en cours' : 'Preview détruite', 'success');
+        showToast(result.queued ? 'Removal requested' : 'Preview removed', 'success');
         // Sync final (au cas où d'autres previews auraient changé entre-temps).
         loadPreviews();
       } catch (e) {
@@ -881,13 +513,13 @@ function actionStop(p) {
 function actionDeleteSecret(name) {
   const repo = state.secretsRepo;
   showConfirm({
-    title: 'Supprimer le secret',
-    message: `Supprimer "${name}" pour ${repo} ?`,
+    title: 'Delete secret',
+    message: `Delete "${name}" from ${repo}?`,
     danger: true,
     onConfirm: async () => {
       try {
         await api(`/api/secrets?repo=${encodeURIComponent(repo)}&name=${encodeURIComponent(name)}`, { method: 'DELETE' });
-        showToast('Secret supprimé', 'success');
+        showToast('Secret deleted', 'success');
         if (state.secretsRepo === repo) await loadSecrets();
       } catch (e) {
         showToast('Delete failed: ' + e.message, 'error');
@@ -901,7 +533,7 @@ async function actionExportSecretsBackup() {
     const res = await fetch(API_BASE + '/api/secrets/export', {
       headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
     });
-    if (res.status === 401) { showToast('Non autorisé', 'error'); return; }
+    if (res.status === 401) { showToast('Unauthorized', 'error'); return; }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const blob = await res.blob();
     const a = document.createElement('a');
@@ -912,9 +544,9 @@ async function actionExportSecretsBackup() {
     a.click();
     a.remove();
     URL.revokeObjectURL(a.href);
-    showToast('Backup téléchargé', 'success');
+    showToast('Backup downloaded', 'success');
   } catch (e) {
-    showToast('Export échoué : ' + e.message, 'error');
+    showToast('Export failed: ' + e.message, 'error');
   }
 }
 
@@ -927,20 +559,20 @@ function actionImportSecretsBackup() {
     if (!file) return;
     let text;
     try { text = await file.text(); }
-    catch (e) { showToast('Lecture du fichier échouée', 'error'); return; }
+    catch (e) { showToast('Could not read the file', 'error'); return; }
 
     let parsed;
     try { parsed = JSON.parse(text); }
-    catch { showToast('Fichier JSON invalide', 'error'); return; }
+    catch { showToast('Invalid JSON file', 'error'); return; }
     const count = (parsed && parsed.secrets && parsed.secrets.length) || 0;
 
     showConfirm({
-      title: 'Importer le backup',
-      message: `Restaurer depuis "${file.name}" (${count} secrets) ?\n\n"Importer" ajoute uniquement les secrets absents.\n"Écraser" remplace tout secret existant par la version du backup.`,
-      confirmLabel: 'Importer (skip existants)',
+      title: 'Import backup',
+      message: `Restore from "${file.name}" (${count} secrets)?\n\nImport adds missing secrets.\nOverwrite replaces existing secrets with the backup values.`,
+      confirmLabel: 'Import missing secrets',
       onConfirm: () => sendBackupImport(text, false),
       secondary: {
-        label: 'Écraser les existants',
+        label: 'Overwrite existing secrets',
         onConfirm: () => sendBackupImport(text, true),
       },
     });
@@ -959,16 +591,16 @@ async function sendBackupImport(rawJson, overwrite) {
       },
       body: rawJson,
     });
-    if (res.status === 401) { showToast('Non autorisé', 'error'); return; }
+    if (res.status === 401) { showToast('Unauthorized', 'error'); return; }
     if (!res.ok) {
       const t = await res.text();
       throw new Error(t || `HTTP ${res.status}`);
     }
     const data = await res.json();
-    showToast(`Importé : ${data.imported}, skippé : ${data.skipped}`, 'success');
+    showToast(`Imported ${data.imported}, skipped ${data.skipped}`, 'success');
     if (state.secretsRepo) loadSecrets();
   } catch (e) {
-    showToast('Import échoué : ' + e.message, 'error');
+    showToast('Import failed: ' + e.message, 'error');
   }
 }
 
@@ -979,7 +611,7 @@ async function actionAddSecret(name, value) {
       body: JSON.stringify({ repo: state.secretsRepo, name, value }),
     });
     state.modal = null;
-    showToast('Secret ajouté', 'success');
+    showToast('Secret saved', 'success');
     await loadSecrets();
   } catch (e) {
     showToast('Add failed: ' + e.message, 'error');
@@ -987,78 +619,95 @@ async function actionAddSecret(name, value) {
 }
 
 // ---------- views ----------
-function viewLogin() {
-  const wrap = h('div', { class: 'login-wrap' });
-  let errMsg = '';
+function dashboardLogo() {
+  return h('a', { href: '/', class: 'wordmark', 'aria-label': 'Hatch home' },
+    h('img', { src: '/favicon.svg', alt: '', width: 32, height: 32 }),
+    'Hatch',
+  );
+}
 
-  const onSubmit = async (e) => {
-    e.preventDefault();
-    const input = form.querySelector('input');
+function viewLogin() {
+  const error = h('p', { class: 'err', role: 'alert' });
+  const input = h('input', { id: 'token', type: 'password', autocomplete: 'off', required: true });
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Sign in');
+
+  const onSubmit = async (event) => {
+    event.preventDefault();
     const token = input.value.trim();
-    if (!token) return;
-    // try a real call to validate
-    state.token = token;
-    localStorage.setItem(TOKEN_KEY, token);
+    if (!token || submit.disabled) return;
+    submit.disabled = true;
+    error.textContent = '';
     try {
-      // probe: previews endpoint guarded by bearer — falls back to secrets probe if /api/previews not yet implemented
-      const probe = await fetch(API_BASE + '/api/secrets?repo=__probe__', {
-        headers: { Authorization: `Bearer ${token}` },
+      const response = await fetch(API_BASE + '/api/previews', {
+        headers: { Authorization: 'Bearer ' + token },
       });
-      if (probe.status === 401) {
-        localStorage.removeItem(TOKEN_KEY);
-        state.token = '';
-        errMsg = 'Token invalide.';
-        render();
+      if (!response.ok) {
+        error.textContent = response.status === 401
+          ? 'This admin token was rejected.'
+          : 'Hatch is unavailable. Try again in a moment.';
         return;
       }
-      render();
+      localStorage.setItem(TOKEN_KEY, token);
+      state.token = token;
       loadPreviews();
       startPreviewsPolling();
-    } catch (e) {
-      errMsg = 'Erreur réseau.';
-      render();
+    } catch {
+      error.textContent = 'Could not reach the Hatch API. Try again.';
+    } finally {
+      submit.disabled = false;
     }
   };
 
-  const form = h('form', { onSubmit },
-    h('label', { for: 'token' }, 'Admin token'),
-    h('input', { id: 'token', type: 'password', placeholder: '••••••••••••', autofocus: true, required: true }),
-    errMsg && h('div', { class: 'err' }, errMsg),
-    h('button', { class: 'btn primary', type: 'submit' }, 'Se connecter'),
+  return h('main', { class: 'login-wrap' },
+    h('div', { class: 'login-shell' },
+      h('div', { class: 'login-card' },
+        dashboardLogo(),
+        h('h1', {}, 'Sign in to Hatch'),
+        h('p', {}, 'Use the admin token for this Hatch instance to manage previews and repository secrets.'),
+        h('form', { onSubmit },
+          h('label', { for: 'token' }, 'Admin token'),
+          input,
+          submit,
+          error,
+        ),
+        h('a', { href: '/docs/#dashboard', class: 'login-help' }, 'Dashboard documentation ↗'),
+      ),
+    ),
   );
-
-  const card = h('div', { class: 'login-card' },
-    h('div', { class: 'brand' }, 'HATCH'),
-    h('h2', {}, 'Admin dashboard'),
-    h('p', {}, 'Entre ton token d\'administration pour accéder aux previews et secrets.'),
-    form,
-  );
-  wrap.appendChild(card);
-  return wrap;
 }
 
 function viewTopBar() {
-  return h('header', { class: 'top' },
-    h('a', { href: '/', class: 'logo' }, 'HATCH'),
-    h('nav', { class: 'nav' },
-      h('a', { href: '/docs/' }, 'Docs'),
-      h('button', {
-        class: state.view === 'previews' ? 'active' : '',
-        onClick: () => { state.view = 'previews'; render(); if (!state.previews) loadPreviews(); },
-      }, 'Previews'),
-      h('button', {
-        class: state.view === 'secrets' ? 'active' : '',
-        onClick: () => { state.view = 'secrets'; render(); },
-      }, 'Secrets'),
-      h('button', {
-        onClick: () => {
-          if (!window.confirm('Se déconnecter ?')) return; // logout is terminal, keep native
-          localStorage.removeItem(TOKEN_KEY);
-          state.token = ''; state.previews = null; state.secrets = null;
-          render();
-        },
-      }, 'Logout'),
+  return h('header', { class: 'site-header' },
+    h('div', { class: 'site-bar' },
+      dashboardLogo(),
+      h('nav', { class: 'site-nav', 'aria-label': 'Main navigation' },
+        h('a', { href: '/docs/' }, 'Docs'),
+        h('button', {
+          class: 'nav-action',
+          onClick: () => {
+            if (!window.confirm('Sign out of Hatch?')) return;
+            localStorage.removeItem(TOKEN_KEY);
+            state.token = ''; state.previews = null; state.secrets = null;
+            render();
+          },
+        }, 'Sign out'),
+      ),
     ),
+  );
+}
+
+function viewWorkspaceNav() {
+  return h('nav', { class: 'workspace-nav', 'aria-label': 'Dashboard' },
+    h('button', {
+      type: 'button',
+      'aria-pressed': String(state.view === 'previews'),
+      onClick: () => { state.view = 'previews'; render(); if (!state.previews) loadPreviews(); },
+    }, 'Previews'),
+    h('button', {
+      type: 'button',
+      'aria-pressed': String(state.view === 'secrets'),
+      onClick: () => { state.view = 'secrets'; render(); },
+    }, 'Secrets'),
   );
 }
 
@@ -1095,30 +744,31 @@ function viewPreviews() {
   const tabs = ['all', 'running', 'building', 'failed', 'expired'].map(k =>
     h('button', {
       class: 'tab' + (state.filter === k ? ' active' : ''),
+      'aria-pressed': String(state.filter === k),
       onClick: () => { state.filter = k; render(); },
-    }, k.toUpperCase(), h('span', { class: 'count' }, String(counts[k])))
+    }, k[0].toUpperCase() + k.slice(1), h('span', { class: 'count' }, String(counts[k])))
   );
 
   let body;
   if (previews === null) {
-    body = h('div', { class: 'state' },
-      h('div', { class: 'spinner' }),
-      h('div', { class: 'title' }, 'Chargement des previews…'),
+    body = h('div', { class: 'state', role: 'status' },
+      h('div', { class: 'spinner', 'aria-hidden': 'true' }),
+      h('div', { class: 'title' }, 'Loading previews…'),
     );
   } else if (state.previewsErr) {
     body = h('div', { class: 'state' },
-      h('div', { class: 'title' }, 'Erreur'),
+      h('div', { class: 'title' }, 'Error'),
       h('div', { class: 'sub' }, state.previewsErr),
-      h('button', { class: 'btn', style: 'margin-top: 16px;', onClick: loadPreviews }, 'Réessayer'),
+      h('button', { class: 'btn', style: 'margin-top: 16px;', onClick: loadPreviews }, 'Try again'),
     );
   } else if (sorted.length === 0) {
     body = h('div', { class: 'state' },
-      h('div', { class: 'title' }, 'Aucune preview'),
+      h('div', { class: 'title' }, 'No previews'),
       h('div', { class: 'sub' }, q
-        ? `Aucune preview ne correspond à « ${state.search} »${state.filter !== 'all' ? ` (statut "${state.filter}")` : ''}.`
+        ? `No previews match “${state.search}”${state.filter !== 'all' ? ` (status "${state.filter}")` : ''}.`
         : state.filter === 'all'
-          ? 'Ouvre une PR sur un repo avec .hatch.yml pour voir apparaître des previews.'
-          : `Aucune preview avec le statut "${state.filter}".`),
+          ? 'Request a preview on a pull request with @hatchpr preview.'
+          : `No previews with status "${state.filter}".`),
     );
   } else {
     const rows = sorted.map(p =>
@@ -1154,6 +804,7 @@ function viewPreviews() {
             }),
             h('button', {
               class: 'btn-icon', title: 'View logs',
+              'data-preview-logs': p.repo_full_name + '#' + p.pr_number,
               onClick: () => actionViewLogs(p), html: svgIcon('logs'),
             }),
             h('button', {
@@ -1190,7 +841,7 @@ function viewPreviews() {
     h('div', { class: 'page-head' },
       h('div', {},
         h('h1', {}, 'Previews'),
-        h('p', {}, 'Preview deployments actifs — une par pull request.'),
+        h('p', {}, 'Monitor the environments tied to your pull requests.'),
       ),
       h('button', { class: 'btn', onClick: loadPreviews }, h('span', { html: svgIcon('redeploy') }), 'Refresh'),
     ),
@@ -1199,7 +850,8 @@ function viewPreviews() {
       h('input', {
         class: 'search',
         type: 'search',
-        placeholder: 'Rechercher repo, branche, PR…',
+        placeholder: 'Search repo, branch or PR…',
+        'aria-label': 'Search previews',
         value: state.search,
         onInput: (e) => {
           state.search = e.target.value;
@@ -1227,33 +879,33 @@ function viewSecrets() {
 
   const form = h('form', { class: 'secrets-head', onSubmit: onSearch },
     h('input', {
-      type: 'text', placeholder: 'owner/repo (ex: itsaam/hatch-demo-node)',
+      type: 'text', placeholder: 'owner/repo', 'aria-label': 'GitHub repository',
       value: state.secretsRepo, required: true,
     }),
-    h('button', { class: 'btn primary', type: 'submit' }, 'Charger'),
+    h('button', { class: 'btn primary', type: 'submit' }, 'Load repository'),
     state.secretsRepo && h('button', {
       class: 'btn', type: 'button',
       onClick: () => { state.modal = { type: 'addSecret' }; render(); },
-    }, h('span', { html: svgIcon('add') }), 'Ajouter un secret'),
+    }, h('span', { html: svgIcon('add') }), 'Add a secret'),
   );
 
   let body;
   if (!state.secretsRepo) {
     body = h('div', { class: 'state' },
-      h('div', { class: 'title' }, 'Sélectionne un repo'),
-      h('div', { class: 'sub' }, 'Les secrets sont stockés par repository GitHub.'),
+      h('div', { class: 'title' }, 'Select a repository'),
+      h('div', { class: 'sub' }, 'Enter a GitHub repository to manage its secrets.'),
     );
   } else if (state.secrets === null) {
-    body = h('div', { class: 'state' }, h('div', { class: 'spinner' }), h('div', { class: 'title' }, 'Chargement…'));
+    body = h('div', { class: 'state' }, h('div', { class: 'spinner' }), h('div', { class: 'title' }, 'Loading…'));
   } else if (state.secretsErr) {
     body = h('div', { class: 'state' },
-      h('div', { class: 'title' }, 'Erreur'),
+      h('div', { class: 'title' }, 'Error'),
       h('div', { class: 'sub' }, state.secretsErr),
     );
   } else if (state.secrets.length === 0) {
     body = h('div', { class: 'state' },
-      h('div', { class: 'title' }, 'Aucun secret'),
-      h('div', { class: 'sub' }, `Aucun secret enregistré pour ${state.secretsRepo}.`),
+      h('div', { class: 'title' }, 'No secrets'),
+      h('div', { class: 'sub' }, `No secrets stored for ${state.secretsRepo}.`),
     );
   } else {
     const items = state.secrets.map(s => {
@@ -1264,7 +916,7 @@ function viewSecrets() {
           h('span', { class: 'value-hint' }, '••••••••'),
         ),
         h('button', {
-          class: 'btn-icon danger', title: 'Supprimer',
+          class: 'btn-icon danger', title: 'Delete',
           onClick: () => actionDeleteSecret(name), html: svgIcon('trash'),
         }),
       );
@@ -1276,17 +928,17 @@ function viewSecrets() {
     h('div', { class: 'page-head' },
       h('div', {},
         h('h1', {}, 'Secrets'),
-        h('p', {}, 'Variables d\'environnement chiffrées, injectées dans les previews au déploiement.'),
+        h('p', {}, 'Encrypted environment variables available to preview services at runtime.'),
       ),
       h('div', { style: 'display: flex; gap: 8px;' },
         h('button', {
-          class: 'btn', type: 'button', title: 'Télécharger un backup chiffré de tous les secrets',
+          class: 'btn', type: 'button', title: 'Download an encrypted backup of all secrets',
           onClick: actionExportSecretsBackup,
-        }, 'Exporter'),
+        }, 'Export'),
         h('button', {
-          class: 'btn', type: 'button', title: 'Restaurer depuis un backup JSON',
+          class: 'btn', type: 'button', title: 'Restore an encrypted JSON backup',
           onClick: actionImportSecretsBackup,
-        }, 'Importer'),
+        }, 'Import'),
       ),
     ),
     form,
@@ -1305,43 +957,47 @@ function viewModal() {
       if (state.modal && state.modal._abort) state.modal._abort.abort();
       state.modal = null;
       render();
+      const key = preview.repo_full_name + '#' + preview.pr_number;
+      const trigger = Array.from(document.querySelectorAll('[data-preview-logs]'))
+        .find(button => button.dataset.previewLogs === key);
+      trigger?.focus();
     };
 
     const copyText = async (text, btn) => {
       try {
         await navigator.clipboard.writeText(text || '');
         const prev = btn.textContent;
-        btn.textContent = 'copié';
+        btn.textContent = 'Copied';
         btn.classList.add('ok');
         setTimeout(() => { btn.textContent = prev; btn.classList.remove('ok'); }, 1200);
       } catch (_) {
-        showToast('Clipboard refusé', 'error');
+        showToast('Clipboard access was denied', 'error');
       }
     };
 
     const copyBtn = (getText) => h('button', {
       class: 'copy-btn',
       onClick: (e) => copyText(getText(), e.currentTarget),
-      title: 'Copier',
-    }, 'copier');
+      title: 'Copy',
+    }, 'Copy');
 
     let body;
     if (err && !data) {
-      body = h('div', { class: 'state' }, h('div', { class: 'title' }, 'Erreur'), h('div', { class: 'sub' }, err));
+      body = h('div', { class: 'state' }, h('div', { class: 'title' }, 'Error'), h('div', { class: 'sub' }, err));
     } else if (!data) {
-      body = h('div', { class: 'state' }, h('div', { class: 'spinner' }), h('div', { class: 'title' }, 'Chargement des logs…'));
+      body = h('div', { class: 'state' }, h('div', { class: 'spinner' }), h('div', { class: 'title' }, 'Loading logs…'));
     } else if (data.kind === 'runtime') {
       body = h('div', { class: 'log-block', 'data-role': 'runtime' },
         h('div', { class: 'log-block-head' },
           h('span', { class: 'mono' }, 'runtime'),
           copyBtn(() => state.modal?.data?.logs || ''),
         ),
-        h('div', { class: 'logs', 'data-role': 'runtime-logs' }, data.logs || '(vide)'),
+        h('div', { class: 'logs', 'data-role': 'runtime-logs' }, data.logs || '(empty)'),
       );
     } else if (data.kind === 'build') {
       const services = data.services || [];
       if (!services.length) {
-        body = h('div', { class: 'state' }, h('div', { class: 'sub' }, 'Pas de logs de build.'));
+        body = h('div', { class: 'state' }, h('div', { class: 'sub' }, 'No build logs.'));
       } else {
         body = h('div', { class: 'build-logs' },
           ...services.map((svc) => h('div', { class: 'build-svc', 'data-service': svc.service },
@@ -1363,29 +1019,37 @@ function viewModal() {
               'data-role': 'error',
               style: svc.error ? '' : 'display:none',
             }, svc.error || ''),
-            h('div', { class: 'logs', 'data-role': 'output' }, svc.output || '(stream vide)'),
+            h('div', { class: 'logs', 'data-role': 'output' }, svc.output || '(no output yet)'),
           )),
         );
       }
     } else {
-      body = h('div', { class: 'logs' }, '(pas de format reconnu)');
+      body = h('div', { class: 'logs' }, '(unrecognized log format)');
     }
 
     const kindTag = data?.kind
       ? h('span', { class: 'sub kind-tag', style: 'margin-left:8px;opacity:0.7' }, data.kind === 'build' ? 'build logs' : 'runtime logs')
       : null;
 
-    return h('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target === e.currentTarget) closeModal(); } },
-      h('div', { class: 'modal', 'data-modal': 'logs' },
+    return h('dialog', {
+      class: 'modal', 'aria-labelledby': 'logs-heading', 'data-modal': 'logs',
+      onCancel: (event) => { event.preventDefault(); closeModal(); },
+      onClick: (event) => {
+        if (event.target !== event.currentTarget) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+          closeModal();
+        }
+      },
+    },
         h('div', { class: 'modal-head' },
           h('div', {},
-            h('h3', {}, `Logs — ${preview.repo_full_name} #${preview.pr_number}`, kindTag),
+            h('h3', { id: 'logs-heading' }, `Logs — ${preview.repo_full_name} #${preview.pr_number}`, kindTag),
             h('div', { class: 'sub' }, `${preview.branch || '—'} · ${shortSha(preview.commit_sha)}`),
           ),
-          h('button', { class: 'btn-icon', onClick: closeModal, html: svgIcon('close') }),
+          h('button', { class: 'btn-icon', 'aria-label': 'Close logs', onClick: closeModal, html: svgIcon('close') }),
         ),
         h('div', { class: 'modal-body' }, body),
-      ),
     );
   }
 
@@ -1401,7 +1065,7 @@ function viewModal() {
       h('div', { class: 'modal sm' },
         h('div', { class: 'modal-head' },
           h('div', {},
-            h('h3', {}, 'Nouveau secret'),
+            h('h3', {}, 'New secret'),
             h('div', { class: 'sub' }, state.secretsRepo),
           ),
           h('button', { class: 'btn-icon', onClick: () => { state.modal = null; render(); }, html: svgIcon('close') }),
@@ -1409,16 +1073,16 @@ function viewModal() {
         h('form', { onSubmit },
           h('div', { class: 'modal-body' },
             h('div', { class: 'field' },
-              h('label', {}, 'Nom'),
-              h('input', { name: 'name', type: 'text', placeholder: 'STRIPE_SECRET_KEY', required: true, autofocus: true }),
+              h('label', { for: 'new-secret-name' }, 'Name'),
+              h('input', { id: 'new-secret-name', name: 'name', type: 'text', placeholder: 'STRIPE_SECRET_KEY', required: true, autofocus: true }),
             ),
             h('div', { class: 'field' },
-              h('label', {}, 'Valeur'),
-              h('input', { name: 'value', type: 'password', placeholder: 'sk_test_...', required: true }),
+              h('label', { for: 'new-secret-value' }, 'Value'),
+              h('input', { id: 'new-secret-value', name: 'value', type: 'password', placeholder: 'sk_test_...', required: true }),
             ),
           ),
           h('div', { class: 'modal-foot' },
-            h('button', { type: 'button', class: 'btn', onClick: () => { state.modal = null; render(); } }, 'Annuler'),
+            h('button', { type: 'button', class: 'btn', onClick: () => { state.modal = null; render(); } }, 'Cancel'),
             h('button', { type: 'submit', class: 'btn primary' }, 'Ajouter'),
           ),
         ),
@@ -1435,7 +1099,7 @@ function viewModal() {
       h('div', { class: 'modal sm' },
         h('div', { class: 'modal-head' },
           h('div', {},
-            h('h3', {}, title || 'Confirmer'),
+            h('h3', {}, title || 'Confirm'),
           ),
           h('button', { class: 'btn-icon', onClick: close, html: svgIcon('close') }),
         ),
@@ -1443,18 +1107,18 @@ function viewModal() {
           h('p', { style: 'margin: 0; white-space: pre-wrap; line-height: 1.55;' }, message || ''),
         ),
         h('div', { class: 'modal-foot' },
-          h('button', { type: 'button', class: 'btn', onClick: close }, 'Annuler'),
+          h('button', { type: 'button', class: 'btn', onClick: close }, 'Cancel'),
           secondary && h('button', {
             type: 'button',
             class: 'btn danger',
             onClick: secondaryConfirm,
-          }, secondary.label || 'Écraser'),
+          }, secondary.label || 'Overwrite'),
           h('button', {
             type: 'button',
             class: danger ? 'btn danger' : 'btn primary',
             onClick: confirm,
             autofocus: true,
-          }, confirmLabel || (danger ? 'Confirmer la suppression' : 'Confirmer')),
+          }, confirmLabel || (danger ? 'Confirm deletion' : 'Confirm')),
         ),
       ),
     );
@@ -1465,7 +1129,7 @@ function viewModal() {
 
 function viewToasts() {
   if (!state.toasts.length) return null;
-  return h('div', { class: 'toast-stack' },
+  return h('div', { class: 'toast-stack', role: 'status' },
     ...state.toasts.map(t =>
       h('div', { class: 'toast ' + t.kind }, t.message),
     ),
@@ -1483,11 +1147,16 @@ function render() {
   }
 
   root.appendChild(viewTopBar());
-  if (state.view === 'previews') root.appendChild(viewPreviews());
-  else if (state.view === 'secrets') root.appendChild(viewSecrets());
+  root.appendChild(h('div', { class: 'workspace' },
+    viewWorkspaceNav(),
+    state.view === 'previews' ? viewPreviews() : viewSecrets(),
+  ));
 
   const modal = viewModal();
-  if (modal) root.appendChild(modal);
+  if (modal) {
+    root.appendChild(modal);
+    if (modal instanceof HTMLDialogElement) modal.showModal();
+  }
 
   const toasts = viewToasts();
   if (toasts) root.appendChild(toasts);
@@ -1495,7 +1164,7 @@ function render() {
 
 // ESC to close modal
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && state.modal) { state.modal = null; render(); }
+  if (e.key === 'Escape' && state.modal && state.modal.type !== 'logs') { state.modal = null; render(); }
 });
 
 // boot
