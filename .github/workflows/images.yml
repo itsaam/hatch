@@ -78,6 +78,30 @@ jobs:
           grep -F 'Create a HatchPR configuration for this repository' prompt.txt
           test ! -e .hatch.yml
 
+  go-vulnerability-scan:
+    name: Go vulnerability scan (${{ matrix.module }})
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [core/api, cli]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+      - name: Scan Go code for known vulnerabilities
+        working-directory: ${{ matrix.module }}
+        env:
+          GOBIN: ${{ runner.temp }}/hatch-govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$GOBIN/govulncheck" ./...
+
   compile:
     name: Compile ${{ matrix.workload }}
     if: github.event_name == 'pull_request'
@@ -146,22 +170,25 @@ jobs:
   hatch-ci:
     name: Hatch CI
     if: ${{ always() && github.event_name == 'pull_request' }}
-    needs: [api-tests, cli-tests, compile]
+    needs: [api-tests, cli-tests, go-vulnerability-scan, compile]
     permissions: {}
     runs-on: ubuntu-latest
     steps:
-      - name: Require API, CLI, and image checks
+      - name: Require API, CLI, vulnerability, and image checks
         env:
           API_RESULT: ${{ needs.api-tests.result }}
           CLI_RESULT: ${{ needs.cli-tests.result }}
+          GO_VULNERABILITY_RESULT: ${{ needs.go-vulnerability-scan.result }}
           IMAGE_RESULT: ${{ needs.compile.result }}
           API_IMAGE_VERIFIED: ${{ needs.compile.outputs.api_verified }}
           LANDING_IMAGE_VERIFIED: ${{ needs.compile.outputs.landing_verified }}
         run: |
-          printf 'API: %s\nCLI: %s\nImages: %s\n' "$API_RESULT" "$CLI_RESULT" "$IMAGE_RESULT"
+          printf 'API: %s\nCLI: %s\nGo vulnerability scan: %s\nImages: %s\n' \
+            "$API_RESULT" "$CLI_RESULT" "$GO_VULNERABILITY_RESULT" "$IMAGE_RESULT"
           printf 'API image verified: %s\nLanding image verified: %s\n' "$API_IMAGE_VERIFIED" "$LANDING_IMAGE_VERIFIED"
           test "$API_RESULT" = success &&
             test "$CLI_RESULT" = success &&
+            test "$GO_VULNERABILITY_RESULT" = success &&
             test "$IMAGE_RESULT" = success &&
             test "$API_IMAGE_VERIFIED" = true &&
             test "$LANDING_IMAGE_VERIFIED" = true
