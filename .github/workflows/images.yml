@@ -79,13 +79,9 @@ jobs:
           test ! -e .hatch.yml
 
   go-vulnerability-scan:
-    name: Go vulnerability scan (${{ matrix.module }})
+    name: Go vulnerability scan
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        module: [core/api, cli]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -93,14 +89,19 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.27.4'
-          cache-dependency-path: ${{ matrix.module }}/go.sum
-      - name: Scan Go code for known vulnerabilities
-        working-directory: ${{ matrix.module }}
+          cache-dependency-path: |
+            core/api/go.sum
+            cli/go.sum
+      - name: Scan API and CLI code for known vulnerabilities
+        shell: bash
         env:
           GOBIN: ${{ runner.temp }}/hatch-govulncheck
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
-          "$GOBIN/govulncheck" ./...
+          for module in core/api cli; do
+            printf 'Scanning %s\n' "$module"
+            (cd "$module" && "$GOBIN/govulncheck" ./...)
+          done
 
   compile:
     name: Compile ${{ matrix.workload }}
