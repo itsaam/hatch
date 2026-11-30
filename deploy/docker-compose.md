@@ -26,6 +26,14 @@ append `X-Forwarded-For`. Leave preview networks out of this list. If you
 leave the setting empty, visitors through the same proxy share its rate
 limit.
 
+Hatch bounds webhook body reads separately from the rest of the API. To
+limit that capacity to GitHub, set `HATCH_GITHUB_WEBHOOK_CIDRS` to the
+comma-separated `hooks` ranges from [GitHub's Meta API](https://api.github.com/meta).
+Verify that the trusted proxy chain reports the original GitHub client IP and
+keep the ranges current. After enabling the filter, check a real delivery in
+the GitHub App settings. Under overload Hatch returns HTTP 503, and failed
+deliveries can be redelivered from those settings.
+
 When using BuildKit build secrets on Docker, set
 `HATCH_BUILD_SECRETS_BY_REPO` to a JSON object keyed by lowercase
 repository name. For example, `{"owner/repo":"npm_token=NPM_TOKEN"}`

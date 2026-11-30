@@ -222,7 +222,11 @@ func main() {
 		r.Get("/api/subscribers/count", countHandler(pool))
 	})
 
-	r.Post("/api/github/webhook", githubWebhookHandler(pool, githubSecret, deployer, appClient, allowedOwners, botHandle, ownerCommandOnly))
+	webhookSource, err := githubWebhookSourceMiddleware(os.Getenv("HATCH_GITHUB_WEBHOOK_CIDRS"))
+	if err != nil {
+		log.Fatalf("GitHub webhook source ranges: %v", err)
+	}
+	r.With(webhookSource).Post("/api/github/webhook", githubWebhookHandler(pool, githubSecret, deployer, appClient, allowedOwners, botHandle, ownerCommandOnly))
 
 	// Secret store — gated by HATCH_ADMIN_TOKEN (bearer). See secrets_handlers.go.
 	r.Route("/api/secrets", func(r chi.Router) {
