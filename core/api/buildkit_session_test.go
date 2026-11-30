@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -133,7 +134,7 @@ func TestLoadBuildSecretsForRepo(t *testing.T) {
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("HATCH_BUILD_SECRETS", tc.spec)
+			t.Setenv("HATCH_BUILD_SECRETS_BY_REPO", fmt.Sprintf(`{"owner/repo":%q}`, tc.spec))
 			// Clear & set requested envs.
 			for _, k := range []string{"NPM_TOKEN", "SENTRY_TOKEN", "OK_TOKEN", "NOT_SET"} {
 				t.Setenv(k, "")
@@ -141,7 +142,10 @@ func TestLoadBuildSecretsForRepo(t *testing.T) {
 			for k, v := range tc.envs {
 				t.Setenv(k, v)
 			}
-			got := loadBuildSecretsForRepo()
+			if got := loadBuildSecretsForRepo("owner/another"); len(got) != 0 {
+				t.Fatal("unconfigured repository received build secrets")
+			}
+			got := loadBuildSecretsForRepo("Owner/Repo")
 			ids := make([]string, len(got))
 			for i, s := range got {
 				ids[i] = s.ID
@@ -392,7 +396,7 @@ func TestBuildPath_FlagOff_OmitsSession(t *testing.T) {
 // fall back gracefully. We assert nocache absent and session absent.
 func TestBuildPath_FlagOn_NoSecrets_FallsBackGracefullyOnDialFailure(t *testing.T) {
 	t.Setenv("HATCH_BUILDKIT_SESSION", "1")
-	t.Setenv("HATCH_BUILD_SECRETS", "")
+	t.Setenv("HATCH_BUILD_SECRETS_BY_REPO", "")
 	// /var/run/docker.sock is almost certainly absent in CI test env. The
 	// runBuildSession dial attempt should fail; our code logs and continues.
 	// We assert: build still succeeds, nocache is absent (flag on), session

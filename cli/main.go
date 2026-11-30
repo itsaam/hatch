@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,20 +12,18 @@ import (
 
 // osFS is the real filesystem adapter, rooted at a base directory.
 type osFS struct {
-	root string
+	root *os.Root
 }
 
-func (o osFS) abs(p string) string { return filepath.Join(o.root, p) }
-
-func (o osFS) ReadFile(path string) ([]byte, error) { return os.ReadFile(o.abs(path)) }
+func (o osFS) ReadFile(path string) ([]byte, error) { return o.root.ReadFile(path) }
 
 func (o osFS) Exists(path string) bool {
-	_, err := os.Stat(o.abs(path))
+	_, err := o.root.Stat(path)
 	return err == nil
 }
 
 func (o osFS) ListDir(path string) ([]string, error) {
-	entries, err := os.ReadDir(o.abs(path))
+	entries, err := fs.ReadDir(o.root.FS(), filepath.ToSlash(path))
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +98,12 @@ func runInit(argv []string) error {
 		return fmt.Errorf("get cwd: %w", err)
 	}
 
-	filesys := osFS{root: cwd}
+	root, err := os.OpenRoot(cwd)
+	if err != nil {
+		return fmt.Errorf("open project: %w", err)
+	}
+	defer root.Close()
+	filesys := osFS{root: root}
 	if *dryRun {
 		result, err := Detect(filesys)
 		if err != nil {

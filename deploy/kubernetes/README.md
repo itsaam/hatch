@@ -63,7 +63,7 @@ explicit `port` if the Dockerfile relies on variable or inherited `EXPOSE`.
 Hatch reads the current PR state from GitHub before updating the queue. If
 GitHub App mode is disabled, these reads use the unauthenticated GitHub API,
 which supports only public repositories and has a lower request limit.
-`HATCH_BUILD_SECRETS` applies to the Docker runtime. Dockerfiles that require
+`HATCH_BUILD_SECRETS_BY_REPO` applies to the Docker runtime. Dockerfiles that require
 these secret mounts need to be adapted before they can run on Kubernetes.
 Set up retention in the preview registry for pushed image tags and cached layers.
 

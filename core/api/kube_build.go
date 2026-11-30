@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -19,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/moby/buildkit/frontend/dockerfile/parser"
 )
 
 const maxBuildArchive = 256 << 20
@@ -216,8 +219,11 @@ func (d *Deployer) buildKubeImage(ctx context.Context, ref PreviewRef, name stri
 	if err != nil {
 		return "", 0, fmt.Errorf("open Dockerfile relative to its build context: %w", err)
 	}
-	port = dockerfileExpose(file)
+	port, err = kubeDockerfilePort(file)
 	file.Close()
+	if err != nil {
+		return "", 0, err
+	}
 
 	// Keep build metadata outside the untrusted source tree.
 	metaDir, err := os.MkdirTemp("", "hatch-build-meta-")
@@ -232,7 +238,8 @@ func (d *Deployer) buildKubeImage(ctx context.Context, ref PreviewRef, name stri
 	cmd := exec.CommandContext(ctx, "buildctl", "--addr", b.endpoint,
 		"--tlsservername", b.serverName, "--tlscacert", b.ca, "--tlscert", b.cert, "--tlskey", b.key,
 		"build", "--frontend", "dockerfile.v0", "--local", "context="+contextPath, "--local", "dockerfile="+contextPath,
-		"--opt", "filename="+dockerfile, "--output", "type=image,name="+tag+",push=true", "--metadata-file", metadata, "--progress=plain")
+		"--opt", "filename="+dockerfile, "--opt", buildCacheNamespace(ref.Repo),
+		"--output", "type=image,name="+tag+",push=true", "--metadata-file", metadata, "--progress=plain")
 	cmd.Env = []string{"DOCKER_CONFIG=" + filepath.Dir(b.registryConfig), "HOME=" + metaDir}
 	cmd.WaitDelay = 5 * time.Second
 	if err := d.runKubeBuild(ctx, cmd, logID, &output); err != nil {
@@ -288,6 +295,30 @@ func (d *Deployer) runKubeBuild(ctx context.Context, cmd *exec.Cmd, logID int64,
 
 func cleanKubeBuildLog(output string) string {
 	return scrubString(strings.ToValidUTF8(strings.ReplaceAll(output, "\x00", ""), "?"))
+}
+
+func buildCacheNamespace(repo string) string {
+	id := sha256.Sum256([]byte(strings.ToLower(repo)))
+	return fmt.Sprintf("build-arg:BUILDKIT_CACHE_MOUNT_NS=hatch-%x", id)
+}
+
+func kubeDockerfilePort(file io.Reader) (int, error) {
+	const maxDockerfile = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(file, maxDockerfile+1))
+	if err != nil {
+		return 0, fmt.Errorf("read Dockerfile: %w", err)
+	}
+	if len(raw) > maxDockerfile {
+		return 0, fmt.Errorf("Dockerfile exceeds the build size limit")
+	}
+	if syntax, command, _, external := parser.DetectSyntax(raw); external {
+		// The official stable frontend forwards and honors the configured cache namespace.
+		official := syntax == "docker/dockerfile:1" || syntax == "docker.io/docker/dockerfile:1"
+		if !official || strings.TrimSpace(command) != syntax {
+			return 0, fmt.Errorf("Kubernetes builds require the built-in or official stable Dockerfile frontend")
+		}
+	}
+	return dockerfileExpose(bytes.NewReader(raw)), nil
 }
 
 func dockerfileExpose(file io.Reader) int {

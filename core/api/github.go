@@ -22,6 +22,7 @@ const (
 	signatureHeader = "X-Hub-Signature-256"
 	eventHeader     = "X-GitHub-Event"
 	maxWebhookBody  = 5 << 20
+	maxWebhookReads = 4
 
 	commentInitial   = "🥚 Hatch is hatching your preview…"
 	commentRebuild   = "🔄 Rebuilding preview for commit `%s`…"
@@ -118,14 +119,42 @@ func (n *prNotifier) OnHibernated(ctx context.Context, ref PreviewRef, days int)
 }
 
 func githubWebhookHandler(pool *pgxpool.Pool, secret []byte, deployer *Deployer, app *AppClient, allowedOwners map[string]bool, botHandle string, ownerCommandOnly bool) http.HandlerFunc {
+	reads := make(chan struct{}, maxWebhookReads)
 	return func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(maxRequestBody(w, r.Body, maxWebhookBody))
-		if err != nil {
+		signature := parseWebhookSignature(r.Header.Get(signatureHeader))
+		if len(secret) == 0 || signature == nil {
+			http.Error(w, "invalid signature", http.StatusUnauthorized)
+			return
+		}
+		if r.ContentLength > maxWebhookBody {
 			http.Error(w, "body too large", http.StatusRequestEntityTooLarge)
 			return
 		}
+		select {
+		case reads <- struct{}{}:
+		default:
+			http.Error(w, "webhook busy", http.StatusServiceUnavailable)
+			return
+		}
+		body, authenticated, err := func() ([]byte, bool, error) {
+			defer func() { <-reads }()
+			body, err := io.ReadAll(maxRequestBody(w, r.Body, maxWebhookBody))
+			if err != nil {
+				return nil, false, err
+			}
+			return body, verifySignature(secret, signature, body), nil
+		}()
+		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				http.Error(w, "body too large", http.StatusRequestEntityTooLarge)
+			} else {
+				http.Error(w, "could not read webhook", http.StatusBadRequest)
+			}
+			return
+		}
 
-		if !verifySignature(secret, r.Header.Get(signatureHeader), body) {
+		if !authenticated {
 			http.Error(w, "invalid signature", http.StatusUnauthorized)
 			return
 		}
@@ -457,16 +486,20 @@ func parseAllowedOwners(csv string) map[string]bool {
 	return out
 }
 
-func verifySignature(secret []byte, header string, body []byte) bool {
-	if len(secret) == 0 {
-		return false
+func parseWebhookSignature(header string) []byte {
+	digest, ok := strings.CutPrefix(header, "sha256=")
+	if !ok || len(digest) != 2*sha256.Size {
+		return nil
 	}
-	const prefix = "sha256="
-	if !strings.HasPrefix(header, prefix) {
-		return false
-	}
-	got, err := hex.DecodeString(header[len(prefix):])
+	raw, err := hex.DecodeString(digest)
 	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+func verifySignature(secret []byte, got []byte, body []byte) bool {
+	if len(secret) == 0 {
 		return false
 	}
 	mac := hmac.New(sha256.New, secret)

@@ -275,3 +275,20 @@ func TestOwnerPreviewRejectsUnlistedCommit(t *testing.T) {
 		})
 	}
 }
+
+type bodyReadSentinel struct{ read bool }
+
+func (b *bodyReadSentinel) Read([]byte) (int, error) { b.read = true; return 0, io.EOF }
+func (*bodyReadSentinel) Close() error               { return nil }
+
+func TestWebhookRejectsMalformedSignatureBeforeReading(t *testing.T) {
+	h := githubWebhookHandler(nil, []byte("test-secret"), nil, nil, nil, "", false)
+	body := &bodyReadSentinel{}
+	req := httptest.NewRequest(http.MethodPost, "/api/github/webhook", body)
+	req.Header.Set(signatureHeader, "sha256=not-a-digest")
+	res := httptest.NewRecorder()
+	h(res, req)
+	if res.Code != http.StatusUnauthorized || body.read {
+		t.Fatalf("status=%d, read=%v, want 401 without reading", res.Code, body.read)
+	}
+}

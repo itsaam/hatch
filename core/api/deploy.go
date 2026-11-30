@@ -378,7 +378,7 @@ func (d *Deployer) build(ctx context.Context, repo string, pr int, sha, service,
 	// Public repos still work with the plain URL.
 	authPrefix := ""
 	if d.app != nil && installationID != 0 {
-		if tok, err := d.app.installationToken(ctx, installationID); err == nil {
+		if tok, err := d.app.repositoryReadToken(ctx, installationID, repo); err == nil {
 			authPrefix = "x-access-token:" + tok + "@"
 		} else {
 			log.Printf("build %s: installation token unavailable, trying unauth clone: %v", repo, err)
@@ -412,7 +412,7 @@ func (d *Deployer) build(ctx context.Context, repo string, pr int, sha, service,
 	//     reinstall steps actually skip on unchanged lockfiles.
 	var stopSession func()
 	if buildKitSessionEnabled() {
-		secrets := loadBuildSecretsForRepo()
+		secrets := loadBuildSecretsForRepo(repo)
 		sess, sessID, sessErr := newBuildSession(ctx, secrets)
 		if sessErr != nil {
 			log.Printf("buildkit session %s: %v (falling back to no-session build)", repo, sessErr)
