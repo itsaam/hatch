@@ -53,9 +53,9 @@ const (
 // commentACK is the short reply we post when a verb was understood but we
 // rely on the existing sticky comment to reflect progress.
 const (
-	commentMentionAck     = "👀 OK, je m'en occupe."
-	commentMentionUnauthz = "🚫 Cette action est réservée à l'auteur de la PR ou aux collaborateurs du repo."
-	commentMentionClosed  = "🚫 Cette PR est fermée — rouvre-la d'abord pour relancer une preview."
+	commentMentionAck     = "👀 On it."
+	commentMentionUnauthz = "🚫 Only the PR author or repository collaborators can use this command."
+	commentMentionClosed  = "🚫 Reopen this pull request before requesting a preview."
 )
 
 // handleIssueCommentEvent handles the `issue_comment` webhook event. It
@@ -159,7 +159,7 @@ func handleIssueCommentEvent(w http.ResponseWriter, r *http.Request, body []byte
 				http.Error(w, "invalid pull request head", http.StatusBadGateway)
 				return
 			}
-			reply := fmt.Sprintf("Review the commit and confirm with `@%s preview %s`.", strings.TrimPrefix(botHandle, "@"), pr.Head.SHA)
+			reply := fmt.Sprintf("Review this commit, then comment `@%s preview %s` to approve a build of that exact commit.", strings.TrimPrefix(botHandle, "@"), pr.Head.SHA)
 			if _, err := app.CommentPR(ctx, ev.Installation.ID, owner, repo, ev.Issue.Number, reply); err != nil {
 				http.Error(w, "internal", http.StatusInternalServerError)
 				return

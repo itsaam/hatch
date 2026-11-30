@@ -30,7 +30,7 @@ const (
 	commentTakenDown = "🧹 Preview taken down."
 	commentHibernate = "💤 Preview hibernated after %d days of inactivity."
 	commentSkipDocs  = "📄 Pas de preview : changements doc-only. Override avec `previews.skip_when_only: false` dans `.hatch.yml`."
-	commentMention   = "💤 Écris `@%s preview` dans un commentaire pour lancer ou mettre à jour la preview."
+	commentMention   = "💤 Comment `@%s preview` to request or update a preview."
 )
 
 type prEvent struct {
