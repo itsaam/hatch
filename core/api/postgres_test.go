@@ -56,6 +56,7 @@ func TestDockerExpiryPostgreSQL(t *testing.T) {
 		}
 	}
 	exec(migrationPreviews)
+	exec(migrationPreviewsComment)
 	const insertPreview = `INSERT INTO previews (repo_full_name, pr_number, branch, commit_sha, status, updated_at)
 		VALUES ($1, 1, 'feature', $2, 'running', $3)`
 	now := time.Now()
@@ -74,5 +75,34 @@ func TestDockerExpiryPostgreSQL(t *testing.T) {
 	}
 	if expired, err := store.markExpired(ctx, old, cutoff); err != nil || expired {
 		t.Fatalf("a renewed preview should remain active: %t, %v", expired, err)
+	}
+
+	failed := PreviewRef{Repo: "Acme/Failed", PR: 1, SHA: "failed-commit"}
+	exec(insertPreview, failed.Repo, failed.SHA, now.Add(-48*time.Hour))
+	exec(`UPDATE previews SET status='failed' WHERE repo_full_name=$1`, failed.Repo)
+	for _, includeFailed := range []bool{false, true} {
+		store.includeFailed = includeFailed
+		candidates, err := store.expiredCandidates(ctx, cutoff)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found bool
+		for _, candidate := range candidates {
+			if candidate.ref.Repo == failed.Repo {
+				found = candidate.failed
+			}
+		}
+		if found != includeFailed {
+			t.Fatalf("failed candidate included=%t, want %t", found, includeFailed)
+		}
+	}
+	if expired, err := store.markExpired(ctx, failed, cutoff); err != nil || !expired {
+		t.Fatalf("stale failed preview should be eligible for cleanup: %t, %v", expired, err)
+	}
+	exec(`UPDATE previews SET status='failed', updated_at=$2 WHERE repo_full_name=$1`, failed.Repo, now.Add(-48*time.Hour))
+	exec(insertPreview, "Acme/failed", "new-failed-commit", now)
+	exec(`UPDATE previews SET status='failed' WHERE repo_full_name=$1`, "Acme/failed")
+	if expired, err := store.markExpired(ctx, failed, cutoff); err != nil || expired {
+		t.Fatalf("newer failed preview and its logs must be retained: %t, %v", expired, err)
 	}
 }

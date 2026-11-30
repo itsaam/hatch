@@ -202,6 +202,42 @@ jobs:
             exit 1
           fi
           docker exec hatch-relay-smoke /app/api preview-relay-health hatch-upstream-smoke 80
+      - name: Verify streamed image imports through the Docker proxies
+        if: matrix.workload == 'api'
+        run: |
+          scratch=$(mktemp -d)
+          body_filter_pid=
+          cleanup() {
+            if [ -n "$body_filter_pid" ]; then
+              kill "$body_filter_pid" 2>/dev/null || true
+              wait "$body_filter_pid" 2>/dev/null || true
+            fi
+            docker rm -f hatch-import-proxy-smoke >/dev/null 2>&1 || true
+            rm -f "$scratch/docker.sock"
+            rmdir "$scratch"
+          }
+          trap cleanup EXIT
+          docker run -d --name hatch-import-proxy-smoke --publish 127.0.0.1::2375 \
+            -e IMAGES=1 -e POST=1 -v /var/run/docker.sock:/var/run/docker.sock:ro \
+            tecnativa/docker-socket-proxy:0.3@sha256:9e4b9e7517a6b660f2cc903a19b257b1852d5b3344794e3ea334ff00ae677ac2
+          address=$(docker port hatch-import-proxy-smoke 2375/tcp)
+          UPSTREAM_HOST=127.0.0.1 UPSTREAM_PORT=${address##*:} LISTEN_SOCKET="$scratch/docker.sock" \
+            python3 security/body_filter.py &
+          body_filter_pid=$!
+          for _ in $(seq 1 20); do
+            if curl --silent --fail --max-time 2 --output /dev/null --unix-socket "$scratch/docker.sock" http://docker/v1.43/images/json; then
+              docker save hatch-api:test \
+                | curl --http1.1 --silent --show-error --fail-with-body --max-time 90 \
+                    --unix-socket "$scratch/docker.sock" --request POST --upload-file - \
+                    --header 'Content-Type: application/x-tar' --header 'Transfer-Encoding: chunked' \
+                    --header 'Connection: close' --header 'Expect:' 'http://docker/v1.43/images/load?quiet=1' \
+                | jq -se 'all(.[]; has("error") | not) and any(.[]; (.stream // "") | contains("Loaded image: hatch-api:test"))'
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs hatch-import-proxy-smoke
+          exit 1
       - name: Verify the dashboard uses the configured API
         id: landing-smoke
         if: matrix.workload == 'landing'

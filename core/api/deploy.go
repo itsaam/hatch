@@ -47,17 +47,20 @@ type noopNotifier struct{}
 func (noopNotifier) OnStatusChange(context.Context, PreviewRef, string, string) {}
 
 type Deployer struct {
-	http        *http.Client
-	httpExt     *http.Client // external (non-Docker) HTTP client, used for GitHub raw/contents fetches
-	pool        *pgxpool.Pool
-	network     string
-	domain      string
-	notifier    StatusNotifier
-	dockerBase  string // e.g. "http://docker"; tests override this.
-	relayImage  string // immutable Docker image ID for the trusted preview relay.
-	app         *AppClient
-	kube        *kubeRuntime
-	kubeBuilder *kubeBuilder
+	http                   *http.Client
+	httpExt                *http.Client // external (non-Docker) HTTP client, used for GitHub raw/contents fetches
+	pool                   *pgxpool.Pool
+	network                string
+	domain                 string
+	notifier               StatusNotifier
+	dockerBase             string // e.g. "http://docker"; tests override this.
+	relayImage             string // immutable Docker image ID for the trusted preview relay.
+	dockerPreviewMu        sync.Mutex
+	trustLocalDockerBuilds bool
+	dockerReadonlyPaths    []string
+	app                    *AppClient
+	kube                   *kubeRuntime
+	kubeBuilder            *kubeBuilder
 
 	previewOwnerOnly bool
 	monitor          *errorMonitor
@@ -306,7 +309,7 @@ func (d *Deployer) Deploy(ref PreviewRef) {
 	spec, hadFile, err := loadComposeForRef(ctx, d.httpExt, d.app, ref.InstallationID, ref.Repo, ref.SHA)
 	if err != nil {
 		log.Printf("load .hatch.yml %s#%d: %v", ref.Repo, ref.PR, err)
-		d.setStatus(ctx, ref, "failed", "")
+		d.finishDockerDeploy(ctx, ref, "failed", "")
 		return
 	}
 	if hadFile {
@@ -317,17 +320,19 @@ func (d *Deployer) Deploy(ref PreviewRef) {
 
 	if err := d.deployCompose(ctx, ref, spec, d.app); err != nil {
 		log.Printf("deploy failed %s#%d: %v", ref.Repo, ref.PR, err)
-		d.setStatus(ctx, ref, "failed", "")
+		d.finishDockerDeploy(ctx, ref, "failed", "")
 		return
 	}
 
 	log.Printf("deploy ok: %s#%d → %s", ref.Repo, ref.PR, publicURL)
-	d.setStatus(ctx, ref, "running", publicURL)
+	d.finishDockerDeploy(ctx, ref, "running", publicURL)
 	go d.healthCheckAfterDeploy(ref, publicURL)
+}
 
-	if err := d.pruneOldImagesForStack(ctx, slug, ref.PR, ref.SHA, spec); err != nil {
-		log.Printf("prune images %s#%d: %v", ref.Repo, ref.PR, err)
-	}
+func (d *Deployer) finishDockerDeploy(ctx context.Context, ref PreviewRef, status, publicURL string) {
+	finalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	d.setStatus(finalCtx, ref, status, publicURL)
 }
 
 func (d *Deployer) Destroy(ref PreviewRef) error {
@@ -340,7 +345,7 @@ func (d *Deployer) Destroy(ref PreviewRef) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
 	defer cancel()
-	if err := d.destroyStack(ctx, ref.Repo, ref.PR); err != nil {
+	if err := d.releaseDockerStack(ctx, ref); err != nil {
 		return err
 	}
 	log.Printf("preview destroyed %s#%d", ref.Repo, ref.PR)
@@ -352,17 +357,20 @@ func (d *Deployer) Destroy(ref PreviewRef) error {
 // that has a build context. Services running from a pulled image are left
 // untouched.
 func (d *Deployer) pruneOldImagesForStack(ctx context.Context, slug string, pr int, sha string, spec *ComposeSpec) error {
+	current := make(map[string]bool)
 	for name, svc := range spec.Services {
-		if svc == nil || svc.Build == "" {
-			continue
-		}
-		prefix := composeContainerName(slug, pr, name) + ":"
-		current := buildTag(slug, pr, name, sha)
-		if err := d.pruneOldImagesByPrefix(ctx, prefix, current); err != nil {
-			log.Printf("prune %s: %v", prefix, err)
+		if svc != nil && strings.TrimSpace(svc.Build) != "" {
+			current[buildTag(slug, pr, name, sha)] = true
 		}
 	}
-	return nil
+	return d.pruneImagesByPrefix(ctx, composeContainerName(slug, pr, ""), current)
+}
+
+func (d *Deployer) releaseDockerStack(ctx context.Context, ref PreviewRef) error {
+	if err := d.destroyStack(ctx, ref.Repo, ref.PR); err != nil {
+		return err
+	}
+	return d.pruneImagesByPrefix(ctx, composeContainerName(dockerRepoSlug(ref.Repo), ref.PR, ""), nil)
 }
 
 func (d *Deployer) build(ctx context.Context, repo string, pr int, sha, service, tag, dockerfile string, installationID int64) error {
@@ -667,6 +675,7 @@ type dockerImageInfo struct {
 	Config struct {
 		ExposedPorts map[string]struct{} `json:"ExposedPorts"`
 		Labels       map[string]string   `json:"Labels"`
+		Volumes      map[string]struct{} `json:"Volumes"`
 	} `json:"Config"`
 }
 
@@ -802,9 +811,9 @@ func slugify(s string) string {
 	return strings.Trim(s, "-")
 }
 
-// pruneOldImagesByPrefix deletes every image whose tag matches the prefix
-// except the current tag. 409 ("image in use") errors are swallowed.
-func (d *Deployer) pruneOldImagesByPrefix(ctx context.Context, prefix, currentTag string) error {
+// pruneImagesByPrefix removes matching tags that the current preview does not
+// need. Docker preserves images with remaining references.
+func (d *Deployer) pruneImagesByPrefix(ctx context.Context, prefix string, keep map[string]bool) error {
 	req, err := http.NewRequestWithContext(ctx, "GET",
 		d.dockerURL("/images/json?all=0"), nil)
 	if err != nil {
@@ -828,19 +837,20 @@ func (d *Deployer) pruneOldImagesByPrefix(ctx context.Context, prefix, currentTa
 		return fmt.Errorf("prune list decode: %w", err)
 	}
 
+	var failed error
 	for _, img := range images {
 		for _, tag := range img.RepoTags {
-			if !strings.HasPrefix(tag, prefix) || tag == currentTag {
+			if !strings.HasPrefix(tag, prefix) || keep[tag] {
 				continue
 			}
 			if err := d.removeImage(ctx, tag); err != nil {
-				log.Printf("prune image %s: %v", tag, err)
+				failed = errors.Join(failed, fmt.Errorf("prune image %s: %w", tag, err))
 			} else {
 				log.Printf("pruned image %s", tag)
 			}
 		}
 	}
-	return nil
+	return failed
 }
 
 func (d *Deployer) removeImage(ctx context.Context, ref string) error {
@@ -872,7 +882,7 @@ type previewStore interface {
 	activePreviewKeys(ctx context.Context) (map[previewLocator]bool, error)
 	zombieCandidates(ctx context.Context) ([]previewLocator, error)
 	markFailed(ctx context.Context, repo string, pr int) error
-	expiredCandidates(ctx context.Context, cutoff time.Time) ([]PreviewRef, error)
+	expiredCandidates(ctx context.Context, cutoff time.Time) ([]previewExpiry, error)
 	stillExpired(ctx context.Context, ref PreviewRef, cutoff time.Time) (bool, error)
 	markExpired(ctx context.Context, ref PreviewRef, cutoff time.Time) (bool, error)
 }
@@ -882,8 +892,16 @@ type previewLocator struct {
 	pr   int
 }
 
+type previewExpiry struct {
+	ref    PreviewRef
+	failed bool
+}
+
 // pgxStore adapts a *pgxpool.Pool to previewStore.
-type pgxStore struct{ pool *pgxpool.Pool }
+type pgxStore struct {
+	pool          *pgxpool.Pool
+	includeFailed bool
+}
 
 func (s *pgxStore) activePreviewKeys(ctx context.Context) (map[previewLocator]bool, error) {
 	return loadActivePreviewKeys(ctx, s.pool)
@@ -917,24 +935,25 @@ func (s *pgxStore) markFailed(ctx context.Context, repo string, pr int) error {
 	return err
 }
 
-func (s *pgxStore) expiredCandidates(ctx context.Context, cutoff time.Time) ([]PreviewRef, error) {
+func (s *pgxStore) expiredCandidates(ctx context.Context, cutoff time.Time) ([]previewExpiry, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT repo_full_name, pr_number, branch, commit_sha,
-		       COALESCE(installation_id, 0), COALESCE(comment_id, 0)
+		       COALESCE(installation_id, 0), COALESCE(comment_id, 0), status!='running'
 		FROM previews
-		WHERE status='running' AND updated_at < $1
-	`, cutoff)
+		WHERE (status='running' OR ($2 AND status IN ('failed','building'))) AND updated_at < $1
+	`, cutoff, s.includeFailed)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []PreviewRef
+	var out []previewExpiry
 	for rows.Next() {
-		var ref PreviewRef
-		if err := rows.Scan(&ref.Repo, &ref.PR, &ref.Branch, &ref.SHA, &ref.InstallationID, &ref.CommentID); err != nil {
+		var candidate previewExpiry
+		ref := &candidate.ref
+		if err := rows.Scan(&ref.Repo, &ref.PR, &ref.Branch, &ref.SHA, &ref.InstallationID, &ref.CommentID, &candidate.failed); err != nil {
 			return nil, err
 		}
-		out = append(out, ref)
+		out = append(out, candidate)
 	}
 	return out, rows.Err()
 }
@@ -942,11 +961,12 @@ func (s *pgxStore) expiredCandidates(ctx context.Context, cutoff time.Time) ([]P
 // GitHub can change a repository's capitalization without changing its Docker
 // identity. Only the latest active row for that identity can drive cleanup.
 const dockerExpiryFilter = `
-	p.repo_full_name=$1 AND p.pr_number=$2 AND p.commit_sha=$3 AND p.status='running' AND p.updated_at<$4
+	p.repo_full_name=$1 AND p.pr_number=$2 AND p.commit_sha=$3
+	AND p.status IN ('running','failed','building') AND p.updated_at<$4
 	AND NOT EXISTS (
 		SELECT 1 FROM previews newer
 		WHERE LOWER(newer.repo_full_name)=LOWER(p.repo_full_name) AND newer.pr_number=p.pr_number
-		AND newer.status IN ('running','building','pending')
+		AND newer.status IN ('running','building','pending','failed')
 		AND (newer.updated_at, newer.repo_full_name) > (p.updated_at, p.repo_full_name)
 	)`
 
@@ -971,6 +991,11 @@ func (s *pgxStore) markExpired(ctx context.Context, ref PreviewRef, cutoff time.
 func (d *Deployer) Reconcile(ctx context.Context, pool *pgxpool.Pool) error {
 	if d.kube != nil {
 		return d.reconcileKube(ctx)
+	}
+	// Docker deploy goroutines cannot survive a coordinator restart. The
+	// orphan pass can reclaim their reservations before accepting new work.
+	if _, err := pool.Exec(ctx, `UPDATE previews SET status='failed', updated_at=NOW() WHERE status='building'`); err != nil {
+		return fmt.Errorf("recover interrupted Docker previews: %w", err)
 	}
 	return d.reconcileWithStore(ctx, &pgxStore{pool: pool})
 }
@@ -1001,13 +1026,11 @@ func (d *Deployer) reconcileOrphanContainers(ctx context.Context, store previewS
 	}
 
 	removed := 0
-	orphanPreviews := make(map[previewLocator]bool)
 	for _, c := range containers {
 		key, ok := dockerPreviewOwner(c.Labels)
 		if c.ID == "" || !ok || activeKeys[key] {
 			continue
 		}
-		orphanPreviews[key] = true
 		if err := d.remove(ctx, c.ID); err != nil {
 			log.Printf("reconcile remove %s: %v", c.ID, err)
 			continue
@@ -1015,9 +1038,22 @@ func (d *Deployer) reconcileOrphanContainers(ctx context.Context, store previewS
 		removed++
 		log.Printf("reconciled: removed orphan container %s", c.ID)
 	}
-	for key := range orphanPreviews {
+	// An interrupted deploy can leave only its network reservation behind.
+	networks, err := d.listDockerPreviewNetworks(ctx)
+	if err != nil {
+		return removed, err
+	}
+	for _, network := range networks {
+		key, ok := dockerPreviewOwner(network.Labels)
+		if !ok || activeKeys[key] || network.Name != networkName(dockerRepoSlug(key.repo), key.pr) {
+			continue
+		}
 		if err := d.removePreviewNetwork(ctx, key.repo, key.pr); err != nil {
 			log.Printf("reconcile remove network %s#%d: %v", key.repo, key.pr, err)
+			continue
+		}
+		if err := d.pruneImagesByPrefix(ctx, composeContainerName(dockerRepoSlug(key.repo), key.pr, ""), nil); err != nil {
+			log.Printf("reconcile prune images %s#%d: %v", key.repo, key.pr, err)
 		}
 	}
 	return removed, nil
@@ -1072,7 +1108,7 @@ func (d *Deployer) reconcileZombiePreviews(ctx context.Context, store previewSto
 // running previews. It returns immediately; the goroutine shuts down when
 // ctx is cancelled.
 func (d *Deployer) StartTTLReaper(ctx context.Context, pool *pgxpool.Pool, ttl, interval time.Duration) {
-	d.startTTLReaperWithStore(ctx, &pgxStore{pool: pool}, ttl, interval)
+	d.startTTLReaperWithStore(ctx, &pgxStore{pool: pool, includeFailed: d.kube == nil}, ttl, interval)
 }
 
 func (d *Deployer) startTTLReaperWithStore(ctx context.Context, store previewStore, ttl, interval time.Duration) {
@@ -1111,12 +1147,13 @@ func (d *Deployer) reapOnce(ctx context.Context, store previewStore, ttl time.Du
 	}
 
 	days := int(ttl.Hours() / 24)
-	for _, ref := range batch {
-		d.expirePreview(passCtx, store, ref, cutoff, days)
+	for _, candidate := range batch {
+		d.expirePreview(passCtx, store, candidate, cutoff, days)
 	}
 }
 
-func (d *Deployer) expirePreview(ctx context.Context, store previewStore, ref PreviewRef, cutoff time.Time, days int) {
+func (d *Deployer) expirePreview(ctx context.Context, store previewStore, candidate previewExpiry, cutoff time.Time, days int) {
+	ref := candidate.ref
 	if d.kube != nil {
 		if err := d.enqueueKubeExpiry(ctx, ref, days); err != nil {
 			log.Printf("queue Kubernetes expiry %s#%d: %v", ref.Repo, ref.PR, err)
@@ -1138,7 +1175,7 @@ func (d *Deployer) expirePreview(ctx context.Context, store previewStore, ref Pr
 	if !eligible {
 		return
 	}
-	if err := d.destroyStack(ctx, ref.Repo, ref.PR); err != nil {
+	if err := d.releaseDockerStack(ctx, ref); err != nil {
 		log.Printf("reaper destroy stack %s#%d: %v", ref.Repo, ref.PR, err)
 		return
 	}
@@ -1152,7 +1189,7 @@ func (d *Deployer) expirePreview(ctx context.Context, store previewStore, ref Pr
 	}
 	log.Printf("reaper: expired preview %s#%d after %dd inactivity", ref.Repo, ref.PR, days)
 
-	if d.notifier == nil {
+	if d.notifier == nil || candidate.failed {
 		return
 	}
 	if _, _, ok := splitRepo(ref.Repo); !ok {

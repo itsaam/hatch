@@ -71,12 +71,26 @@ type composeHostConfig struct {
 	RestartPolicy  restartPolicy     `json:"RestartPolicy"`
 	NetworkMode    string            `json:"NetworkMode"`
 	Memory         int64             `json:"Memory,omitempty"`
+	MemorySwap     int64             `json:"MemorySwap,omitempty"`
 	NanoCPUs       int64             `json:"NanoCpus,omitempty"`
 	PidsLimit      int64             `json:"PidsLimit,omitempty"`
+	StorageOpt     map[string]string `json:"StorageOpt,omitempty"`
+	Tmpfs          map[string]string `json:"Tmpfs,omitempty"`
+	LogConfig      dockerLogConfig   `json:"LogConfig"`
+	ReadonlyPaths  []string          `json:"ReadonlyPaths,omitempty"`
 	ReadonlyRootfs bool              `json:"ReadonlyRootfs,omitempty"`
 	CapDrop        []string          `json:"CapDrop,omitempty"`
 	SecurityOpt    []string          `json:"SecurityOpt,omitempty"`
 	Sysctls        map[string]string `json:"Sysctls,omitempty"`
+}
+
+type dockerLogConfig struct {
+	Type   string            `json:"Type"`
+	Config map[string]string `json:"Config"`
+}
+
+func dockerPreviewLogConfig() dockerLogConfig {
+	return dockerLogConfig{Type: "local", Config: map[string]string{"max-size": "8m", "max-file": "3"}}
 }
 
 // Default resource caps applied when `limits:` is absent in .hatch.yml. A
@@ -169,6 +183,13 @@ func (d *Deployer) preparePreviewSpec(ctx context.Context, ref PreviewRef, spec 
 }
 
 func (d *Deployer) deployCompose(ctx context.Context, ref PreviewRef, spec *ComposeSpec, app *AppClient) (result error) {
+	if err := validateDockerPreviewBudget(spec); err != nil {
+		return err
+	}
+	needsBuild, err := d.dockerPreviewNeedsBuild(spec)
+	if err != nil {
+		return err
+	}
 	slug := dockerRepoSlug(ref.Repo)
 	host := dockerPreviewHost(slug, ref.PR, d.domain)
 	d.preparePreviewSpec(ctx, ref, spec, host)
@@ -177,39 +198,28 @@ func (d *Deployer) deployCompose(ctx context.Context, ref PreviewRef, spec *Comp
 		return err
 	}
 
-	// Destroy any previous stack first so a redeploy is clean.
-	if err := d.destroyStack(ctx, ref.Repo, ref.PR); err != nil {
-		return fmt.Errorf("clean previous preview: %w", err)
-	}
-
+	cleanupRequired, err := d.reserveDockerPreviewNetwork(ctx, ref)
 	defer func() {
-		if result != nil {
+		if result != nil && cleanupRequired {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 			defer cancel()
 			result = errors.Join(result, d.stopFailedStack(cleanup, ref.Repo, ref.PR))
 		}
 	}()
-	if err := d.ensureNetwork(ctx, ref.Repo, ref.PR); err != nil {
-		return fmt.Errorf("create network: %w", err)
+	if err != nil {
+		return fmt.Errorf("reserve preview network: %w", err)
+	}
+	// Clean previous revisions after withdrawing their containers and
+	// before importing new images. Failed rollouts must not grow the cache.
+	if err := d.pruneOldImagesForStack(ctx, slug, ref.PR, ref.SHA, spec); err != nil {
+		return fmt.Errorf("prune replaced preview images: %w", err)
 	}
 
-	// Build every service that has a build context.
-	for _, name := range order {
-		svc := spec.Services[name]
-		if svc.Build == "" {
-			continue
-		}
-		tag := buildTag(slug, ref.PR, name, ref.SHA)
-		// Docker 29+ with the containerd snapshotter requires a BuildKit
-		// gRPC session to resolve remote image metadata during `docker
-		// build`. We don't implement the session protocol over raw HTTP,
-		// so we pre-pull every FROM image via the classic /images/create
-		// endpoint, which does not need a session. Once the base image
-		// lives in the local content store, BuildKit resolves it from
-		// cache and the build succeeds.
-		d.ensureBaseImagesForService(ctx, ref.Repo, ref.SHA, svc.Build, svc.Dockerfile, ref.InstallationID)
-		if err := d.build(ctx, ref.Repo, ref.PR, ref.SHA, name, tag, svc.Dockerfile, ref.InstallationID); err != nil {
-			return fmt.Errorf("build %s: %w", name, err)
+	var builtImages map[string]string
+	if needsBuild {
+		builtImages, err = d.buildDockerPreviewImages(ctx, ref, spec, order, slug)
+		if err != nil {
+			return err
 		}
 	}
 
@@ -221,12 +231,14 @@ func (d *Deployer) deployCompose(ctx context.Context, ref PreviewRef, spec *Comp
 
 	for _, name := range order {
 		svc := spec.Services[name]
-		image := svc.Image
-		if svc.Build != "" {
-			image = buildTag(slug, ref.PR, name, ref.SHA)
-			// Pull-through is handled by the build; nothing to do here.
+		image := strings.TrimSpace(svc.Image)
+		if strings.TrimSpace(svc.Build) != "" {
+			image = builtImages[name]
 		} else if image != "" {
 			if err := d.pullImage(ctx, image); err != nil {
+				if !d.trustLocalDockerBuilds {
+					return fmt.Errorf("pull service %s: %w", name, err)
+				}
 				log.Printf("pull image %s: %v (continuing — daemon may have it cached)", image, err)
 			}
 		}
@@ -243,7 +255,7 @@ func (d *Deployer) deployCompose(ctx context.Context, ref PreviewRef, spec *Comp
 			alias = relayAlias
 			relayPort = dockerPreviewPort(svc, info)
 		}
-		if err := d.runComposeService(ctx, ref, svc, slug, name, info.ID, alias); err != nil {
+		if err := d.runComposeService(ctx, ref, svc, slug, name, info, alias); err != nil {
 			return fmt.Errorf("run %s: %w", name, err)
 		}
 
@@ -265,7 +277,7 @@ func (d *Deployer) deployCompose(ctx context.Context, ref PreviewRef, spec *Comp
 }
 
 // runComposeService creates + starts one container in the stack.
-func (d *Deployer) runComposeService(ctx context.Context, ref PreviewRef, svc *ComposeService, slug, service, image, alias string) error {
+func (d *Deployer) runComposeService(ctx context.Context, ref PreviewRef, svc *ComposeService, slug, service string, image *dockerImageInfo, alias string) error {
 	cname := composeContainerName(slug, ref.PR, service)
 	labels := dockerStackLabels(ref, slug)
 	labels["hatch.service"] = service
@@ -288,16 +300,26 @@ func (d *Deployer) runComposeService(ctx context.Context, ref PreviewRef, svc *C
 		env = append(env, k+"="+svc.Env[k])
 	}
 
+	volumes, err := dockerPreviewImageVolumes(image)
+	if err != nil {
+		return err
+	}
 	memBytes, nanoCPUs := resolveLimits(svc.Limits)
 	body := composeCreateBody{
-		Image:  image,
+		Image:  image.ID,
 		Env:    env,
 		Labels: labels,
 		HostConfig: composeHostConfig{
 			RestartPolicy: restartPolicy{Name: "unless-stopped"},
 			NetworkMode:   privateNetwork,
 			Memory:        memBytes,
+			MemorySwap:    memBytes,
 			NanoCPUs:      nanoCPUs,
+			PidsLimit:     dockerServicePids,
+			StorageOpt:    map[string]string{"size": dockerServiceStorage},
+			Tmpfs:         volumes,
+			LogConfig:     dockerPreviewLogConfig(),
+			ReadonlyPaths: d.dockerReadonlyPaths,
 		},
 		Networking: composeNetworking{
 			EndpointsConfig: map[string]composeEndpoint{privateNetwork: {Aliases: aliases}},
@@ -512,7 +534,11 @@ func (d *Deployer) connectNetwork(ctx context.Context, network, containerID stri
 
 func (d *Deployer) pullImage(ctx context.Context, image string) error {
 	q := url.Values{}
-	q.Set("fromImage", image)
+	repo, digest, pinned := strings.Cut(image, "@")
+	q.Set("fromImage", repo)
+	if pinned {
+		q.Set("tag", digest)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		d.dockerURL("/images/create?"+q.Encode()), nil)
 	if err != nil {
@@ -523,7 +549,11 @@ func (d *Deployer) pullImage(ctx context.Context, image string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	const maxPullResponse = 8 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPullResponse+1))
+	if err != nil || len(body) > maxPullResponse {
+		return errors.New("could not read bounded Docker image pull response")
+	}
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("pull http %d: %s", resp.StatusCode, truncate(string(body), 200))
 	}

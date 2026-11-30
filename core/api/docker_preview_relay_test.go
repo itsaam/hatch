@@ -59,7 +59,9 @@ func TestDockerPreviewOnlyRelayJoinsRoutingNetwork(t *testing.T) {
 
 	d := newTestDeployer(t, srv)
 	d.relayImage = relImage
-	if err := d.runComposeService(t.Context(), ref, &ComposeService{Env: map[string]string{"PREVIEW": "demo"}}, slug, "web", image, alias); err != nil {
+	appImage := &dockerImageInfo{ID: image}
+	appImage.Config.Volumes = map[string]struct{}{"/var/lib/demo": {}}
+	if err := d.runComposeService(t.Context(), ref, &ComposeService{Env: map[string]string{"PREVIEW": "demo"}}, slug, "web", appImage, alias); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.runComposeRelay(t.Context(), ref, slug, "preview.example.test", alias, "3000"); err != nil {
@@ -74,6 +76,11 @@ func TestDockerPreviewOnlyRelayJoinsRoutingNetwork(t *testing.T) {
 	if app.Image != image || app.Labels["traefik.enable"] != "false" || app.Labels["hatch.exposed"] != "true" ||
 		app.HostConfig.NetworkMode != private || len(app.Networking.EndpointsConfig) != 1 {
 		t.Fatalf("application was not confined to its preview network: %+v", app)
+	}
+	if app.HostConfig.PidsLimit != 256 || app.HostConfig.MemorySwap != app.HostConfig.Memory ||
+		app.HostConfig.StorageOpt["size"] != "1G" || app.HostConfig.Tmpfs["/var/lib/demo"] != "rw,nosuid,nodev,size=256m" ||
+		app.HostConfig.LogConfig.Type != "local" || app.HostConfig.LogConfig.Config["max-file"] != "3" {
+		t.Fatalf("missing hard Docker preview limits: %+v", app.HostConfig)
 	}
 	if relay.Image != relImage || relay.Labels["traefik.enable"] != "true" || relay.HostConfig.NetworkMode != private ||
 		relay.User == "" || !relay.HostConfig.ReadonlyRootfs || len(relay.Env) != 0 ||

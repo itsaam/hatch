@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -109,6 +110,9 @@ func parseMemoryBytes(s string) (int64, error) {
 	}
 	if n <= 0 {
 		return 0, errors.New("memory must be positive")
+	}
+	if n > math.MaxInt64/mult {
+		return 0, errors.New("memory value is too large")
 	}
 	return n * mult, nil
 }

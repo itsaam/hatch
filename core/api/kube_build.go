@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -37,7 +38,7 @@ type kubeBuilder struct {
 	registry, registryConfig            string
 }
 
-func newKubeBuilder() (*kubeBuilder, error) {
+func newRemoteBuilder(requireRegistry bool) (*kubeBuilder, error) {
 	b := &kubeBuilder{
 		endpoint: os.Getenv("HATCH_BUILDKIT_ADDR"), serverName: os.Getenv("HATCH_BUILDKIT_SERVER_NAME"),
 		ca: os.Getenv("HATCH_BUILDKIT_CA"), cert: os.Getenv("HATCH_BUILDKIT_CERT"), key: os.Getenv("HATCH_BUILDKIT_KEY"),
@@ -45,12 +46,19 @@ func newKubeBuilder() (*kubeBuilder, error) {
 	}
 	endpoint, err := url.Parse(b.endpoint)
 	if err != nil || endpoint.Scheme != "tcp" || endpoint.Hostname() == "" || endpoint.Port() == "" || endpoint.User != nil || endpoint.Path != "" || endpoint.RawQuery != "" || endpoint.Fragment != "" || b.serverName == "" {
-		return nil, fmt.Errorf("Kubernetes builds require HATCH_BUILDKIT_ADDR (tcp://host:port) and HATCH_BUILDKIT_SERVER_NAME")
+		return nil, fmt.Errorf("remote builds require HATCH_BUILDKIT_ADDR (tcp://host:port) and HATCH_BUILDKIT_SERVER_NAME")
 	}
-	if !registryPrefixPattern.MatchString(b.registry) || filepath.Base(b.registryConfig) != "config.json" {
-		return nil, fmt.Errorf("set HATCH_REGISTRY_PREFIX to a registry repository and HATCH_REGISTRY_CONFIG to its config.json path")
+	if requireRegistry && !registryPrefixPattern.MatchString(b.registry) {
+		return nil, fmt.Errorf("set HATCH_REGISTRY_PREFIX to a registry repository")
 	}
-	for _, file := range []string{b.ca, b.cert, b.key, b.registryConfig} {
+	files := []string{b.ca, b.cert, b.key}
+	if requireRegistry || b.registryConfig != "" {
+		if filepath.Base(b.registryConfig) != "config.json" {
+			return nil, fmt.Errorf("set HATCH_REGISTRY_CONFIG to the path of a Docker config.json")
+		}
+		files = append(files, b.registryConfig)
+	}
+	for _, file := range files {
 		if !filepath.IsAbs(file) {
 			return nil, fmt.Errorf("BuildKit mTLS and registry credentials require absolute file paths")
 		}
@@ -59,7 +67,7 @@ func newKubeBuilder() (*kubeBuilder, error) {
 		}
 	}
 	if _, err := exec.LookPath("buildctl"); err != nil {
-		return nil, fmt.Errorf("Kubernetes builds require buildctl: %w", err)
+		return nil, fmt.Errorf("remote builds require buildctl: %w", err)
 	}
 	return b, nil
 }
@@ -180,16 +188,22 @@ func writeBuildFile(root *os.Root, name string, mode int64, content io.Reader) e
 	return closeErr
 }
 
-func (d *Deployer) buildKubeImage(ctx context.Context, ref PreviewRef, name string, svc *ComposeService, source string) (image string, port int, err error) {
+func (d *Deployer) buildKubeImage(ctx context.Context, ref PreviewRef, name string, svc *ComposeService, source string) (string, int, error) {
+	return d.buildRemoteImage(ctx, ref, name, svc, source, nil)
+}
+
+func (d *Deployer) buildRemoteImage(ctx context.Context, ref PreviewRef, name string, svc *ComposeService, source string, export *dockerBuildExport) (image string, port int, err error) {
 	var logID int64
 	_ = d.pool.QueryRow(ctx, `INSERT INTO build_logs (repo_full_name, pr_number, commit_sha, service, status)
 		VALUES ($1,$2,$3,$4,'running') RETURNING id`, ref.Repo, ref.PR, ref.SHA, name).Scan(&logID)
 	var output strings.Builder
 	defer func() {
+		logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
 		if err != nil {
-			d.finishBuildLog(ctx, logID, cleanKubeBuildLog(output.String()), "failed", err.Error())
+			d.finishBuildLog(logCtx, logID, cleanKubeBuildLog(output.String()), "failed", err.Error())
 		} else {
-			d.finishBuildLog(ctx, logID, cleanKubeBuildLog(output.String()), "success", "")
+			d.finishBuildLog(logCtx, logID, cleanKubeBuildLog(output.String()), "success", "")
 		}
 	}()
 
@@ -232,18 +246,46 @@ func (d *Deployer) buildKubeImage(ctx context.Context, ref PreviewRef, name stri
 	}
 	defer os.RemoveAll(metaDir)
 	metadata := filepath.Join(metaDir, "image.json")
-	id := sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%s", ref.Repo, ref.PR, name)))
 	b := d.kubeBuilder
-	tag := fmt.Sprintf("%s:pr-%x-%s", b.registry, id[:12], ref.SHA)
-	cmd := exec.CommandContext(ctx, "buildctl", "--addr", b.endpoint,
+	args := []string{"--addr", b.endpoint,
 		"--tlsservername", b.serverName, "--tlscacert", b.ca, "--tlscert", b.cert, "--tlskey", b.key,
-		"build", "--frontend", "dockerfile.v0", "--local", "context="+contextPath, "--local", "dockerfile="+contextPath,
-		"--opt", "filename="+dockerfile, "--opt", buildCacheNamespace(ref.Repo),
-		"--output", "type=image,name="+tag+",push=true", "--metadata-file", metadata, "--progress=plain")
-	cmd.Env = []string{"DOCKER_CONFIG=" + filepath.Dir(b.registryConfig), "HOME=" + metaDir}
+		"build", "--frontend", "dockerfile.v0", "--local", "context=" + contextPath, "--local", "dockerfile=" + contextPath,
+		"--opt", "filename=" + dockerfile, "--opt", buildCacheNamespace(ref.Repo), "--progress=plain"}
+	if export != nil {
+		args = append(args, "--opt", "platform=linux/"+runtime.GOARCH,
+			"--output", "type=docker,name="+export.tag+",dest=-,compression=uncompressed,force-compression=true")
+	} else {
+		id := sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%s", ref.Repo, ref.PR, name)))
+		tag := fmt.Sprintf("%s:pr-%x-%s", b.registry, id[:12], ref.SHA)
+		args = append(args, "--output", "type=image,name="+tag+",push=true", "--metadata-file", metadata)
+	}
+	cmd := exec.CommandContext(ctx, "buildctl", args...)
+	cmd.Env = []string{"HOME=" + metaDir}
+	if b.registryConfig != "" {
+		cmd.Env = append(cmd.Env, "DOCKER_CONFIG="+filepath.Dir(b.registryConfig))
+	}
+	if export != nil {
+		cmd.Stdout = export.writer
+	}
+	if export != nil && buildKitSessionEnabled() {
+		for i, secret := range loadBuildSecretsForRepo(ref.Repo) {
+			if strings.ContainsAny(secret.ID, "\",\r\n") {
+				return "", 0, fmt.Errorf("invalid configured build secret ID")
+			}
+			key := "HATCH_REMOTE_BUILD_SECRET_" + strconv.Itoa(i)
+			cmd.Args = append(cmd.Args, "--secret", "type=env,id="+secret.ID+",env="+key)
+			cmd.Env = append(cmd.Env, key+"="+string(secret.Value))
+		}
+	}
 	cmd.WaitDelay = 5 * time.Second
 	if err := d.runKubeBuild(ctx, cmd, logID, &output); err != nil {
+		if export != nil && export.writer.exceeded {
+			return "", 0, errDockerBuildImageTooLarge
+		}
 		return "", 0, err
+	}
+	if export != nil {
+		return export.tag, port, nil
 	}
 	encoded, err := os.ReadFile(metadata)
 	if err != nil {
@@ -259,11 +301,18 @@ func (d *Deployer) buildKubeImage(ctx context.Context, ref PreviewRef, name stri
 }
 
 func (d *Deployer) runKubeBuild(ctx context.Context, cmd *exec.Cmd, logID int64, output *strings.Builder) error {
-	pipe, err := cmd.StdoutPipe()
+	var pipe io.ReadCloser
+	var err error
+	if cmd.Stdout != nil {
+		// The Docker exporter writes an image archive to stdout.
+		pipe, err = cmd.StderrPipe()
+	} else {
+		pipe, err = cmd.StdoutPipe()
+		cmd.Stderr = cmd.Stdout
+	}
 	if err != nil {
 		return err
 	}
-	cmd.Stderr = cmd.Stdout
 	if err := cmd.Start(); err != nil {
 		return err
 	}

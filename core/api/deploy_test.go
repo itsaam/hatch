@@ -36,6 +36,7 @@ func TestPruneOldImages(t *testing.T) {
 	currentTag := buildTag(slug, pr, "web", "abcd123")
 	oldTag1 := buildTag(slug, pr, "web", "0000001")
 	oldTag2 := buildTag(slug, pr, "web", "deadbee")
+	removedService := buildTag(slug, pr, "worker", "deadbee")
 	otherRepo := buildTag(dockerRepoSlug("acme/widget_app"), pr, "web", "999aaaa")
 	legacyTag := "hatch-pr-acme-widget-app-7-web:old"
 	unrelated := "nginx:latest"
@@ -54,6 +55,7 @@ func TestPruneOldImages(t *testing.T) {
 			{"Id": "img4", "RepoTags": []string{otherRepo}},
 			{"Id": "img5", "RepoTags": []string{unrelated}},
 			{"Id": "img6", "RepoTags": []string{legacyTag}},
+			{"Id": "img7", "RepoTags": []string{removedService}},
 		}
 		_ = json.NewEncoder(w).Encode(payload)
 	})
@@ -86,7 +88,7 @@ func TestPruneOldImages(t *testing.T) {
 		t.Fatalf("pruneOldImagesForStack: %v", err)
 	}
 
-	wantDeleted := []string{oldTag1, oldTag2}
+	wantDeleted := []string{oldTag1, oldTag2, removedService}
 	for _, tag := range wantDeleted {
 		if _, ok := deleted.Load(tag); !ok {
 			t.Errorf("expected %s to be deleted", tag)
@@ -122,7 +124,7 @@ func TestPruneOldImages_IgnoresInUse(t *testing.T) {
 	defer srv.Close()
 
 	d := newTestDeployer(t, srv)
-	if err := d.pruneOldImagesByPrefix(t.Context(), prefix, currentTag); err != nil {
+	if err := d.pruneImagesByPrefix(t.Context(), prefix, map[string]bool{currentTag: true}); err != nil {
 		t.Fatalf("pruneOldImages should swallow 409s: %v", err)
 	}
 }
@@ -136,7 +138,7 @@ type fakeStore struct {
 	zombies  []previewLocator
 	failed   map[string]bool // keyed by repo#pr
 	expired  map[string]bool
-	expiring []PreviewRef
+	expiring []previewExpiry
 	renewed  bool
 }
 
@@ -173,10 +175,10 @@ func (s *fakeStore) markFailed(_ context.Context, repo string, pr int) error {
 	return nil
 }
 
-func (s *fakeStore) expiredCandidates(_ context.Context, _ time.Time) ([]PreviewRef, error) {
+func (s *fakeStore) expiredCandidates(_ context.Context, _ time.Time) ([]previewExpiry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]PreviewRef(nil), s.expiring...), nil
+	return append([]previewExpiry(nil), s.expiring...), nil
 }
 
 func (s *fakeStore) stillExpired(_ context.Context, _ PreviewRef, _ time.Time) (bool, error) {
@@ -329,6 +331,9 @@ func TestTTLReaper_ExpiresOldPreviews(t *testing.T) {
 	mux.HandleFunc("/v1.43/networks/", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	})
+	mux.HandleFunc("/v1.43/images/json", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{})
+	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
@@ -337,15 +342,15 @@ func TestTTLReaper_ExpiresOldPreviews(t *testing.T) {
 	d.SetNotifier(notifier)
 
 	store := newFakeStore()
-	store.expiring = []PreviewRef{
-		{
+	store.expiring = []previewExpiry{
+		{ref: PreviewRef{
 			Repo:           "itsaam/hatch",
 			PR:             99,
 			Branch:         "feat/x",
 			SHA:            "deadbee",
 			InstallationID: 111,
 			CommentID:      222,
-		},
+		}},
 	}
 
 	ttl := 7 * 24 * time.Hour
@@ -380,7 +385,7 @@ func TestTTLReaperSkipsBusyAndRenewedPreviews(t *testing.T) {
 	d := newTestDeployer(t, srv)
 	store := newFakeStore()
 	ref := PreviewRef{Repo: "itsaam/hatch", PR: 99, SHA: "deadbee"}
-	store.expiring = []PreviewRef{ref}
+	store.expiring = []previewExpiry{{ref: ref}}
 	ttl := 7 * 24 * time.Hour
 
 	lock := d.acquireLock("Itsaam/Hatch", ref.PR)
