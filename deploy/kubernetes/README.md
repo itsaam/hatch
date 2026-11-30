@@ -63,6 +63,11 @@ explicit `port` if the Dockerfile relies on variable or inherited `EXPOSE`.
 Hatch reads the current PR state from GitHub before updating the queue. If
 GitHub App mode is disabled, these reads use the unauthenticated GitHub API,
 which supports only public repositories and has a lower request limit.
+Dockerfile cache mounts are scoped to the repository. Kubernetes builds use the built-in frontend or the official stable
+`docker/dockerfile:1` frontend (also accepted as
+`docker.io/docker/dockerfile:1`). For other frontend references, omit the
+syntax directive to use the built-in frontend if it supports your Dockerfile.
+
 `HATCH_BUILD_SECRETS_BY_REPO` applies to the Docker runtime. Dockerfiles that require
 these secret mounts need to be adapted before they can run on Kubernetes.
 Set up retention in the preview registry for pushed image tags and cached layers.

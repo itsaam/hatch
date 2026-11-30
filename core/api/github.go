@@ -22,7 +22,6 @@ const (
 	signatureHeader = "X-Hub-Signature-256"
 	eventHeader     = "X-GitHub-Event"
 	maxWebhookBody  = 5 << 20
-	maxWebhookReads = 4
 
 	commentInitial   = "🥚 Hatch is hatching your preview…"
 	commentRebuild   = "🔄 Rebuilding preview for commit `%s`…"
@@ -119,31 +118,23 @@ func (n *prNotifier) OnHibernated(ctx context.Context, ref PreviewRef, days int)
 }
 
 func githubWebhookHandler(pool *pgxpool.Pool, secret []byte, deployer *Deployer, app *AppClient, allowedOwners map[string]bool, botHandle string, ownerCommandOnly bool) http.HandlerFunc {
-	reads := make(chan struct{}, maxWebhookReads)
 	return func(w http.ResponseWriter, r *http.Request) {
 		signature := parseWebhookSignature(r.Header.Get(signatureHeader))
 		if len(secret) == 0 || signature == nil {
+			if r.ProtoMajor == 1 {
+				w.Header().Set("Connection", "close")
+			}
 			http.Error(w, "invalid signature", http.StatusUnauthorized)
 			return
 		}
 		if r.ContentLength > maxWebhookBody {
+			if r.ProtoMajor == 1 {
+				w.Header().Set("Connection", "close")
+			}
 			http.Error(w, "body too large", http.StatusRequestEntityTooLarge)
 			return
 		}
-		select {
-		case reads <- struct{}{}:
-		default:
-			http.Error(w, "webhook busy", http.StatusServiceUnavailable)
-			return
-		}
-		body, authenticated, err := func() ([]byte, bool, error) {
-			defer func() { <-reads }()
-			body, err := io.ReadAll(maxRequestBody(w, r.Body, maxWebhookBody))
-			if err != nil {
-				return nil, false, err
-			}
-			return body, verifySignature(secret, signature, body), nil
-		}()
+		body, err := io.ReadAll(maxRequestBody(w, r.Body, maxWebhookBody))
 		if err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
@@ -154,7 +145,7 @@ func githubWebhookHandler(pool *pgxpool.Pool, secret []byte, deployer *Deployer,
 			return
 		}
 
-		if !authenticated {
+		if !verifySignature(secret, signature, body) {
 			http.Error(w, "invalid signature", http.StatusUnauthorized)
 			return
 		}

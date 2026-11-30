@@ -208,7 +208,7 @@ services:
 
     <h2 id="buildkit">BuildKit</h2>
     <p>Kubernetes uses a remote builder to build from a GitHub archive and push an image to the configured registry. Verify that the Dockerfile can build from an archive without local files or Git history.</p>
-    <p>The Docker runtime can supply <code>RUN --mount=type=secret</code> values when the operator enables <code>HATCH_BUILDKIT_SESSION</code> and configures <code>HATCH_BUILD_SECRETS</code>. Those settings apply to the Docker runtime. Repository secrets are for runtime use. See the <a href="https://github.com/itsaam/hatch/blob/main/deploy/kubernetes/README.md">Kubernetes guide</a> for builder compatibility.</p>
+    <p>The Docker runtime can supply <code>RUN --mount=type=secret</code> values when the operator enables <code>HATCH_BUILDKIT_SESSION</code> and configures <code>HATCH_BUILD_SECRETS_BY_REPO</code>. Those settings apply to the Docker runtime. Repository secrets are for runtime use. See the <a href="https://github.com/itsaam/hatch/blob/main/deploy/kubernetes/README.md">Kubernetes guide</a> for builder compatibility.</p>
 
     <hr>
 

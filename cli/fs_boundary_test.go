@@ -16,6 +16,9 @@ func TestProjectFSContainsReads(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "example"), []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(outside, filepath.Join(project, "outside")); err != nil {
 		t.Fatal(err)
 	}
