@@ -49,6 +49,7 @@ type secretListItem struct {
 // HATCH_ADMIN_TOKEN. Fail-closed: empty env var rejects everything.
 func requireAdminToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		expected := os.Getenv("HATCH_ADMIN_TOKEN")
 		if expected == "" {
 			http.Error(w, "admin token not configured", http.StatusUnauthorized)

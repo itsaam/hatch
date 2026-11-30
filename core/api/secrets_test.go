@@ -97,6 +97,9 @@ func TestRequireAdminToken(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		rr := httptest.NewRecorder()
 		requireAdminToken(ok).ServeHTTP(rr, req)
+		if got := rr.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("Cache-Control=%q want no-store", got)
+		}
 		if rr.Code != http.StatusUnauthorized {
 			t.Errorf("status=%d want 401", rr.Code)
 		}
@@ -119,6 +122,9 @@ func TestRequireAdminToken(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer sekret")
 		rr := httptest.NewRecorder()
 		requireAdminToken(ok).ServeHTTP(rr, req)
+		if got := rr.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("Cache-Control=%q want no-store", got)
+		}
 		if rr.Code != http.StatusOK {
 			t.Errorf("status=%d want 200", rr.Code)
 		}
