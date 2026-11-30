@@ -317,6 +317,16 @@ func (d *Deployer) ownerPreviewJobPullState(ctx context.Context, job kubeOperati
 	if err != nil {
 		return nil, err
 	}
+	if job.ref.SHA != head {
+		// The base can change the commit list even when the head has not moved.
+		contains, err := d.app.pullRequestContainsCommit(ctx, job.ref, head)
+		if err != nil {
+			return nil, err
+		}
+		if !contains {
+			return nil, errStaleOwnerApproval
+		}
+	}
 	// A signed close can arrive while GitHub's view still says open.
 	_, _, err = d.ownerPreviewJobApproval(ctx, job)
 	return state, err
@@ -327,7 +337,8 @@ func (d *Deployer) ownerPreviewJobApproval(ctx context.Context, job kubeOperatio
 	var head string
 	err := d.pool.QueryRow(ctx, `SELECT s.owner_approved_at, s.head_sha FROM kube_operations op
 		JOIN kube_pull_request_events s USING (repo_full_name, pr_number)
-		WHERE op.id=$1 AND s.owner_approved_sha=$2 AND s.owner_approved_at IS NOT NULL
+		WHERE op.id=$1 AND s.owner_approved_at IS NOT NULL
+		AND CASE WHEN op.owner_selection_id=op.id THEN op.owner_selection_sha ELSE s.head_sha END=$2
 		AND (s.last_closed_at IS NULL OR s.last_closed_at < s.owner_approved_at)
 		AND NOT EXISTS (
 			SELECT 1 FROM kube_github_deliveries delivery

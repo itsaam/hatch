@@ -166,6 +166,21 @@ func handleIssueCommentEvent(w http.ResponseWriter, r *http.Request, body []byte
 			http.Error(w, "invalid pull request head", http.StatusBadGateway)
 			return
 		}
+		if ownerCommandOnly && requestedSHA == "" {
+			if ev.Comment.CreatedAt.IsZero() {
+				http.Error(w, "missing comment creation time", http.StatusBadRequest)
+				return
+			}
+			var enabledAt time.Time
+			if err := pool.QueryRow(ctx, `SELECT enabled_at FROM preview_command_activation WHERE singleton`).Scan(&enabledAt); err != nil {
+				http.Error(w, "could not verify preview command activation", http.StatusInternalServerError)
+				return
+			}
+			if !ev.Comment.CreatedAt.After(enabledAt) {
+				writeOK(w)
+				return
+			}
+		}
 		if requestedSHA != "" && requestedSHA != pr.Head.SHA {
 			ref.SHA = requestedSHA
 			contains, err := app.pullRequestContainsCommit(ctx, ref, pr.Head.SHA)
@@ -211,6 +226,12 @@ func handleIssueCommentEvent(w http.ResponseWriter, r *http.Request, body []byte
 				writeOK(w)
 				return
 			}
+			if errors.Is(err, errOwnerApprovalTie) {
+				_, _ = app.CommentPR(ctx, ev.Installation.ID, owner, repo, ev.Issue.Number,
+					"Another preview request was accepted in the same second. Run your intended command again.")
+				writeOK(w)
+				return
+			}
 			if err == nil && !queued {
 				writeOK(w)
 				return
@@ -230,7 +251,7 @@ func handleIssueCommentEvent(w http.ResponseWriter, r *http.Request, body []byte
 			writeOK(w)
 			return
 		}
-		if err := ensureMentionStickyComment(ctx, pool, app, ev.Installation.ID, owner, repo, ev.Issue.Number, pr.Head.SHA); err != nil {
+		if err := ensureMentionStickyComment(ctx, pool, app, ev.Installation.ID, owner, repo, ev.Issue.Number, ref.SHA); err != nil {
 			log.Printf("issue_comment: sticky comment %s#%d: %v", ev.Repository.FullName, ev.Issue.Number, err)
 		}
 		ref.CommentID = loadCommentID(ctx, pool, ref.Repo, ref.PR)

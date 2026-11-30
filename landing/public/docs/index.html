@@ -115,7 +115,7 @@ services:
       <li>Wait for Hatch to post the preview link. Comment again after pushing a commit to update the preview. Closing the PR removes the preview.</li>
     </ol>
 
-    <p>On an owner-only instance like Sunny, the bot asks the repository owner to confirm the exact commit. See <a href="#previews">preview triggers</a>.</p>
+    <p>On an owner-only instance like Sunny, the repository owner runs the preview command. See <a href="#previews">preview triggers</a>.</p>
 
     <h3 id="github-app">GitHub App permissions</h3>
     <p>For a self-hosted GitHub App, give the app read access to Contents and Pull requests, and read and write access to Issues so it can post and update PR comments. Subscribe to <code>pull_request</code> and <code>issue_comment</code> and use <code>/api/github/webhook</code> on your Hatch API. See <a href="https://docs.github.com/en/webhooks/webhook-events-and-payloads#issue_comment">GitHub's webhook reference</a>.</p>
@@ -177,7 +177,7 @@ services:
         <tr><td><code>@hatchpr stop</code></td><td>Remove the current preview.</td></tr>
       </tbody>
     </table>
-    <p>In the shared repository policy, the PR author or a repository collaborator can request a preview. In the owner-only policy, the owner confirms the specific commit with <code>@hatchpr preview FULL_COMMIT_SHA</code>. The default <code>mention</code> trigger requires the preview command.</p>
+    <p>In the shared repository policy, the PR author or a repository collaborator can request a preview. In the owner-only policy, only the repository owner can run either preview command. The default <code>mention</code> trigger requires the preview command.</p>
     <p>With the shared repository policy, you can build automatically when a PR opens, reopens or receives a new commit. Add this optional block to your configuration:</p>
 <pre><code data-language="yaml">previews:
   trigger: auto
