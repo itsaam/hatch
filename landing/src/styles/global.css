@@ -1,10 +1,14 @@
+:root {
+  --bg: #fff;
+  background: var(--bg);
+}
 @property --landing-accent {
   syntax: "<color>";
   inherits: true;
   initial-value: #b84017;
 }
 .landing {
-  --paper: #fff;
+  --paper: var(--bg);
   --black: #191919;
   --ink: #211d1b;
   --landing-accent: #b84017;
