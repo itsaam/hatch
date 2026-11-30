@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,19 +12,34 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// Container / network naming helpers for the multi-service layout.
+// Docker uses the repository hash to distinguish names with the same slug.
+func dockerRepoSlug(repo string) string {
+	repo = strings.ToLower(repo)
+	slug := slugify(repo)
+	if len(slug) > 14 {
+		slug = strings.TrimRight(slug[:14], "-")
+	}
+	digest := sha256.Sum256([]byte(repo))
+	return fmt.Sprintf("%s-%x", slug, digest[:12])
+}
 
 func networkName(slug string, pr int) string {
-	return fmt.Sprintf("hatch-net-%s-%d", slug, pr)
+	return fmt.Sprintf("hatch-v2-net-%s-%d", slug, pr)
 }
 
 func composeContainerName(slug string, pr int, service string) string {
-	return fmt.Sprintf("hatch-pr-%s-%d-%s", slug, pr, service)
+	return fmt.Sprintf("hatch-v2-pr-%s-%d-%s", slug, pr, service)
+}
+
+func dockerPreviewHost(slug string, pr int, domain string) string {
+	return fmt.Sprintf("pv-%d-%s.%s", pr, slug, domain)
 }
 
 func stackHost(slug string, pr int, domain string) string {
@@ -31,7 +47,7 @@ func stackHost(slug string, pr int, domain string) string {
 }
 
 func buildTag(slug string, pr int, service, sha string) string {
-	return fmt.Sprintf("hatch-pr-%s-%d-%s:%s", slug, pr, service, shortSHA(sha))
+	return composeContainerName(slug, pr, service) + ":" + shortSHA(sha)
 }
 
 // composeCreateBody is the create payload for multi-service containers. It
@@ -143,19 +159,20 @@ func (d *Deployer) preparePreviewSpec(ctx context.Context, ref PreviewRef, spec 
 }
 
 func (d *Deployer) deployCompose(ctx context.Context, ref PreviewRef, spec *ComposeSpec, app *AppClient) error {
-	d.preparePreviewSpec(ctx, ref, spec, "")
-	slug := slugify(ref.Repo)
+	slug := dockerRepoSlug(ref.Repo)
+	host := dockerPreviewHost(slug, ref.PR, d.domain)
+	d.preparePreviewSpec(ctx, ref, spec, host)
 	order, err := TopoSortServices(spec)
 	if err != nil {
 		return err
 	}
 
 	// Destroy any previous stack first so a redeploy is clean.
-	if err := d.destroyStack(ctx, slug, ref.PR); err != nil {
-		log.Printf("precleanup %s/%d: %v", slug, ref.PR, err)
+	if err := d.destroyStack(ctx, ref.Repo, ref.PR); err != nil {
+		return fmt.Errorf("clean previous preview: %w", err)
 	}
 
-	if err := d.ensureNetwork(ctx, networkName(slug, ref.PR)); err != nil {
+	if err := d.ensureNetwork(ctx, ref.Repo, ref.PR); err != nil {
 		return fmt.Errorf("create network: %w", err)
 	}
 
@@ -180,7 +197,6 @@ func (d *Deployer) deployCompose(ctx context.Context, ref PreviewRef, spec *Comp
 	}
 
 	exposed := ExposedService(spec)
-	host := stackHost(slug, ref.PR, d.domain)
 
 	for _, name := range order {
 		svc := spec.Services[name]
@@ -230,7 +246,7 @@ func (d *Deployer) runComposeService(ctx context.Context, ref PreviewRef, spec *
 		"hatch.managed": "true",
 		"hatch.pr":      fmt.Sprintf("%d", ref.PR),
 		"hatch.slug":    slug,
-		"hatch.repo":    ref.Repo,
+		"hatch.repo":    strings.ToLower(ref.Repo),
 		"hatch.service": service,
 	}
 
@@ -242,7 +258,7 @@ func (d *Deployer) runComposeService(ctx context.Context, ref PreviewRef, spec *
 	}
 
 	if service == exposed {
-		routerID := fmt.Sprintf("hatch-pr-%s-%d", slug, ref.PR)
+		routerID := fmt.Sprintf("hatch-v2-pr-%s-%d", slug, ref.PR)
 		labels["traefik.enable"] = "true"
 		labels["traefik.docker.network"] = d.network
 		labels[fmt.Sprintf("traefik.http.routers.%s.rule", routerID)] = fmt.Sprintf("Host(`%s`)", host)
@@ -351,14 +367,17 @@ func (d *Deployer) runComposeService(ctx context.Context, ref PreviewRef, spec *
 	return nil
 }
 
-// ensureNetwork creates a bridge network if it doesn't already exist. 409 =
-// already exists = success.
-func (d *Deployer) ensureNetwork(ctx context.Context, name string) error {
+func (d *Deployer) ensureNetwork(ctx context.Context, repo string, pr int) error {
+	name := networkName(dockerRepoSlug(repo), pr)
 	payload := map[string]any{
 		"Name":           name,
 		"Driver":         "bridge",
 		"CheckDuplicate": true,
-		"Labels":         map[string]string{"hatch.managed": "true"},
+		"Labels": map[string]string{
+			"hatch.managed": "true",
+			"hatch.repo":    strings.ToLower(repo),
+			"hatch.pr":      strconv.Itoa(pr),
+		},
 	}
 	buf, _ := json.Marshal(payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
@@ -372,16 +391,64 @@ func (d *Deployer) ensureNetwork(ctx context.Context, name string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusConflict || resp.StatusCode < 400 {
+	if resp.StatusCode == http.StatusConflict {
+		_ = resp.Body.Close()
+		id, err := d.previewNetworkID(ctx, repo, pr)
+		if err != nil {
+			return err
+		}
+		if id == "" {
+			return fmt.Errorf("preview network %s disappeared after create conflict", name)
+		}
+		return nil
+	}
+	if resp.StatusCode < 400 {
 		return nil
 	}
 	b, _ := io.ReadAll(resp.Body)
 	return fmt.Errorf("network create http %d: %s", resp.StatusCode, truncate(string(b), 200))
 }
 
-func (d *Deployer) removeNetwork(ctx context.Context, name string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
+func (d *Deployer) previewNetworkID(ctx context.Context, repo string, pr int) (string, error) {
+	name := networkName(dockerRepoSlug(repo), pr)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		d.dockerURL("/networks/"+url.PathEscape(name)), nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := d.http.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return "", nil
+	}
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("network inspect http %d", resp.StatusCode)
+	}
+	var network struct {
+		ID     string            `json:"Id"`
+		Name   string            `json:"Name"`
+		Labels map[string]string `json:"Labels"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&network); err != nil {
+		return "", err
+	}
+	owner, ok := dockerPreviewOwner(network.Labels)
+	if network.ID == "" || network.Name != name || !ok || owner != (previewLocator{repo: strings.ToLower(repo), pr: pr}) {
+		return "", fmt.Errorf("could not verify ownership of preview network %s", name)
+	}
+	return network.ID, nil
+}
+
+func (d *Deployer) removePreviewNetwork(ctx context.Context, repo string, pr int) error {
+	id, err := d.previewNetworkID(ctx, repo, pr)
+	if err != nil || id == "" {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
+		d.dockerURL("/networks/"+url.PathEscape(id)), nil)
 	if err != nil {
 		return err
 	}
@@ -682,36 +749,52 @@ func (d *Deployer) execInContainer(ctx context.Context, cname string, cmd []stri
 
 // --- Stack-level destroy ----------------------------------------------------
 
-// destroyStack removes all containers and the network belonging to a given
-// (slug, pr) pair. Returns the number of containers removed.
-func (d *Deployer) destroyStack(ctx context.Context, slug string, pr int) error {
-	containers, err := d.listStackContainers(ctx, slug, pr)
+// destroyStack removes containers and the network with verified ownership.
+func (d *Deployer) destroyStack(ctx context.Context, repo string, pr int) error {
+	containers, err := d.listStackContainers(ctx, repo, pr)
 	if err != nil {
 		return err
 	}
+	var cleanupErr error
 	for _, c := range containers {
-		name := primaryContainerName(c.Names)
-		if name == "" {
-			name = c.ID
-		}
-		if err := d.remove(ctx, name); err != nil {
-			log.Printf("destroy %s: %v", name, err)
+		if err := d.remove(ctx, c.ID); err != nil {
+			cleanupErr = errors.Join(cleanupErr, err)
 		}
 	}
-	if err := d.removeNetwork(ctx, networkName(slug, pr)); err != nil {
-		log.Printf("destroy network %s: %v", networkName(slug, pr), err)
-	}
-	return nil
+	return errors.Join(cleanupErr, d.removePreviewNetwork(ctx, repo, pr))
 }
 
 type dockerContainer struct {
 	ID     string            `json:"Id"`
-	Names  []string          `json:"Names"`
 	Labels map[string]string `json:"Labels"`
 }
 
-func (d *Deployer) listStackContainers(ctx context.Context, slug string, pr int) ([]dockerContainer, error) {
-	filters := fmt.Sprintf(`{"label":["hatch.managed=true","hatch.slug=%s","hatch.pr=%d"]}`, slug, pr)
+func dockerPreviewOwner(labels map[string]string) (previewLocator, bool) {
+	repo := strings.ToLower(labels["hatch.repo"])
+	pr, err := strconv.Atoi(labels["hatch.pr"])
+	if _, _, ok := splitRepo(repo); !ok || labels["hatch.managed"] != "true" || err != nil || pr <= 0 {
+		return previewLocator{}, false
+	}
+	return previewLocator{repo: repo, pr: pr}, true
+}
+
+func (d *Deployer) listStackContainers(ctx context.Context, repo string, pr int) ([]dockerContainer, error) {
+	containers, err := d.listManagedContainers(ctx, pr)
+	if err != nil {
+		return nil, err
+	}
+	key := previewLocator{repo: strings.ToLower(repo), pr: pr}
+	return slices.DeleteFunc(containers, func(c dockerContainer) bool {
+		owner, ok := dockerPreviewOwner(c.Labels)
+		return c.ID == "" || !ok || owner != key
+	}), nil
+}
+
+func (d *Deployer) listManagedContainers(ctx context.Context, pr int) ([]dockerContainer, error) {
+	filters := `{"label":["hatch.managed=true"]}`
+	if pr > 0 {
+		filters = fmt.Sprintf(`{"label":["hatch.managed=true","hatch.pr=%d"]}`, pr)
+	}
 	q := url.Values{}
 	q.Set("all", "true")
 	q.Set("filters", filters)

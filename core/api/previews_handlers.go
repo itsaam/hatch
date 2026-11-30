@@ -451,7 +451,11 @@ func previewDestroyHandler(pool *pgxpool.Pool, deployer *Deployer) http.HandlerF
 		}
 
 		// Destroy owns its own 1-minute context internally.
-		deployer.Destroy(ref)
+		if err := deployer.Destroy(ref); err != nil {
+			log.Printf("destroy preview %s#%d: %v", repo, pr, err)
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "preview cleanup failed"})
+			return
+		}
 
 		// Hard-delete the DB row so the preview disappears from the dashboard
 		// list. Webhook-driven closes keep the row (status='closed') for
@@ -477,7 +481,7 @@ func (d *Deployer) previewRuntimeLogs(ctx context.Context, ref PreviewRef, tail 
 		}
 		return logs, err == nil, true, err
 	}
-	container, err := d.exposedContainerName(ctx, ref.Repo, ref.PR)
+	container, err := d.exposedContainerID(ctx, ref.Repo, ref.PR)
 	if err != nil || container == "" {
 		return "", false, false, err
 	}
@@ -494,51 +498,27 @@ func (d *Deployer) previewRuntimeLogs(ctx context.Context, ref PreviewRef, tail 
 // doesn't exist anymore.
 var errContainerNotFound = fmt.Errorf("container not found")
 
-// exposedContainerName returns the name of the container that exposes the
-// preview (i.e. has a traefik.enable=true label), falling back to the default
-// "web" service naming used by the Dockerfile fallback path.
-// Empty string + nil error means "no stack container exists".
-func (d *Deployer) exposedContainerName(ctx context.Context, repo string, pr int) (string, error) {
-	slug := slugify(repo)
-	containers, err := d.listStackContainers(ctx, slug, pr)
+// exposedContainerID prefers the routed service, then the default web service.
+func (d *Deployer) exposedContainerID(ctx context.Context, repo string, pr int) (string, error) {
+	containers, err := d.listStackContainers(ctx, repo, pr)
 	if err != nil {
 		return "", err
 	}
 	if len(containers) == 0 {
-		// Fallback: legacy single-container preview.
-		legacy := fmt.Sprintf("hatch-preview-%s-%d", slug, pr)
-		exists, err := d.containerExists(ctx, legacy)
-		if err != nil {
-			return "", err
-		}
-		if exists {
-			return legacy, nil
-		}
 		return "", nil
 	}
 
-	// Prefer the container carrying traefik.enable=true (the exposed one).
 	for _, c := range containers {
 		if c.Labels["traefik.enable"] == "true" {
-			if name := primaryContainerName(c.Names); name != "" {
-				return name, nil
-			}
+			return c.ID, nil
 		}
 	}
-
-	// Fallback 1: FallbackCompose default service name "web".
-	webName := composeContainerName(slug, pr, "web")
 	for _, c := range containers {
-		if primaryContainerName(c.Names) == webName {
-			return webName, nil
+		if c.Labels["hatch.service"] == "web" {
+			return c.ID, nil
 		}
 	}
-
-	// Fallback 2: first container in the stack — at least surface *something*.
-	if name := primaryContainerName(containers[0].Names); name != "" {
-		return name, nil
-	}
-	return "", nil
+	return containers[0].ID, nil
 }
 
 // containerLogs fetches the last `tail` lines of stdout+stderr from a
@@ -553,7 +533,7 @@ func (d *Deployer) exposedContainerName(ctx context.Context, repo string, pr int
 //
 // We concatenate stdout and stderr in arrival order — that matches what
 // `docker logs` prints.
-func (d *Deployer) containerLogs(ctx context.Context, name string, tail int) (string, error) {
+func (d *Deployer) containerLogs(ctx context.Context, containerID string, tail int) (string, error) {
 	if tail <= 0 {
 		tail = 200
 	}
@@ -563,7 +543,7 @@ func (d *Deployer) containerLogs(ctx context.Context, name string, tail int) (st
 	q.Set("tail", strconv.Itoa(tail))
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		d.dockerURL("/containers/"+url.PathEscape(name)+"/logs?"+q.Encode()), nil)
+		d.dockerURL("/containers/"+url.PathEscape(containerID)+"/logs?"+q.Encode()), nil)
 	if err != nil {
 		return "", err
 	}

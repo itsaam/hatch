@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"regexp"
 	"runtime/debug"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -170,7 +169,7 @@ func (d *Deployer) SetNotifier(n StatusNotifier) {
 // stays in the map forever (a repo doing thousands of PRs over the service
 // lifetime would otherwise leak entries).
 func (d *Deployer) acquireLock(repo string, pr int) *sync.Mutex {
-	key := fmt.Sprintf("%s#%d", repo, pr)
+	key := fmt.Sprintf("%s#%d", strings.ToLower(repo), pr)
 	d.locksMu.Lock()
 	defer d.locksMu.Unlock()
 	e, ok := d.locks[key]
@@ -183,7 +182,7 @@ func (d *Deployer) acquireLock(repo string, pr int) *sync.Mutex {
 }
 
 func (d *Deployer) releaseLock(repo string, pr int) {
-	key := fmt.Sprintf("%s#%d", repo, pr)
+	key := fmt.Sprintf("%s#%d", strings.ToLower(repo), pr)
 	d.locksMu.Lock()
 	defer d.locksMu.Unlock()
 	e, ok := d.locks[key]
@@ -213,7 +212,11 @@ func (d *Deployer) DestroyAsync(ref PreviewRef) bool {
 	if d.kube != nil {
 		return d.enqueueKubeOperation(ref, "close")
 	}
-	return d.spawn(ref, "destroy", d.Destroy)
+	return d.spawn(ref, "destroy", func(ref PreviewRef) {
+		if err := d.Destroy(ref); err != nil {
+			log.Printf("destroy stack %s#%d: %v", ref.Repo, ref.PR, err)
+		}
+	})
 }
 
 func (d *Deployer) spawn(ref PreviewRef, kind string, fn func(PreviewRef)) bool {
@@ -292,8 +295,8 @@ func (d *Deployer) Deploy(ref PreviewRef) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 
-	slug := slugify(ref.Repo)
-	host := stackHost(slug, ref.PR, d.domain)
+	slug := dockerRepoSlug(ref.Repo)
+	host := dockerPreviewHost(slug, ref.PR, d.domain)
 	publicURL := "https://" + host
 
 	log.Printf("deploy start: %s#%d → %s", ref.Repo, ref.PR, publicURL)
@@ -326,7 +329,7 @@ func (d *Deployer) Deploy(ref PreviewRef) {
 	}
 }
 
-func (d *Deployer) Destroy(ref PreviewRef) {
+func (d *Deployer) Destroy(ref PreviewRef) error {
 	lock := d.acquireLock(ref.Repo, ref.PR)
 	lock.Lock()
 	defer func() {
@@ -336,17 +339,12 @@ func (d *Deployer) Destroy(ref PreviewRef) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
 	defer cancel()
-	slug := slugify(ref.Repo)
-	if err := d.destroyStack(ctx, slug, ref.PR); err != nil {
-		log.Printf("destroy stack %s#%d: %v", ref.Repo, ref.PR, err)
-	}
-	// Also remove any legacy single-container preview (keeps older deploys reclaimable).
-	legacy := fmt.Sprintf("hatch-preview-%s-%d", slug, ref.PR)
-	if err := d.remove(ctx, legacy); err != nil {
-		log.Printf("destroy legacy %s: %v", legacy, err)
+	if err := d.destroyStack(ctx, ref.Repo, ref.PR); err != nil {
+		return err
 	}
 	log.Printf("preview destroyed %s#%d", ref.Repo, ref.PR)
 	d.setStatus(ctx, ref, "closed", "")
+	return nil
 }
 
 // pruneOldImagesForStack prunes outdated tags for every service in the spec
@@ -357,17 +355,11 @@ func (d *Deployer) pruneOldImagesForStack(ctx context.Context, slug string, pr i
 		if svc == nil || svc.Build == "" {
 			continue
 		}
-		prefix := fmt.Sprintf("hatch-pr-%s-%d-%s:", slug, pr, name)
+		prefix := composeContainerName(slug, pr, name) + ":"
 		current := buildTag(slug, pr, name, sha)
 		if err := d.pruneOldImagesByPrefix(ctx, prefix, current); err != nil {
 			log.Printf("prune %s: %v", prefix, err)
 		}
-	}
-	// Also prune legacy tags for fallback-era deploys.
-	legacyPrefix := fmt.Sprintf("hatch-preview-%s-%d:", slug, pr)
-	legacyCurrent := fmt.Sprintf("hatch-preview-%s-%d:%s", slug, pr, shortSHA(sha))
-	if err := d.pruneOldImagesByPrefix(ctx, legacyPrefix, legacyCurrent); err != nil {
-		log.Printf("prune legacy %s: %v", legacyPrefix, err)
 	}
 	return nil
 }
@@ -808,14 +800,6 @@ func slugify(s string) string {
 	return strings.Trim(s, "-")
 }
 
-// pruneOldImages removes images tagged `hatch-preview-<slug>-<pr>:*` that are
-// not the currently deployed tag. Kept for the legacy single-container path
-// and existing tests.
-func (d *Deployer) pruneOldImages(ctx context.Context, slug string, pr int, currentTag string) error {
-	prefix := fmt.Sprintf("hatch-preview-%s-%d:", slug, pr)
-	return d.pruneOldImagesByPrefix(ctx, prefix, currentTag)
-}
-
 // pruneOldImagesByPrefix deletes every image whose tag matches the prefix
 // except the current tag. 409 ("image in use") errors are swallowed.
 func (d *Deployer) pruneOldImagesByPrefix(ctx context.Context, prefix, currentTag string) error {
@@ -883,11 +867,12 @@ func (d *Deployer) removeImage(ctx context.Context, ref string) error {
 // reaper. It lets tests swap in an in-memory fake without spinning up
 // Postgres or mocking pgx internals.
 type previewStore interface {
-	activePreviewKeys(ctx context.Context) (map[previewKey]bool, error)
+	activePreviewKeys(ctx context.Context) (map[previewLocator]bool, error)
 	zombieCandidates(ctx context.Context) ([]previewLocator, error)
 	markFailed(ctx context.Context, repo string, pr int) error
 	expiredCandidates(ctx context.Context, cutoff time.Time) ([]PreviewRef, error)
-	markExpired(ctx context.Context, repo string, pr int) error
+	stillExpired(ctx context.Context, ref PreviewRef, cutoff time.Time) (bool, error)
+	markExpired(ctx context.Context, ref PreviewRef, cutoff time.Time) (bool, error)
 }
 
 type previewLocator struct {
@@ -898,7 +883,7 @@ type previewLocator struct {
 // pgxStore adapts a *pgxpool.Pool to previewStore.
 type pgxStore struct{ pool *pgxpool.Pool }
 
-func (s *pgxStore) activePreviewKeys(ctx context.Context) (map[previewKey]bool, error) {
+func (s *pgxStore) activePreviewKeys(ctx context.Context) (map[previewLocator]bool, error) {
 	return loadActivePreviewKeys(ctx, s.pool)
 }
 
@@ -952,11 +937,28 @@ func (s *pgxStore) expiredCandidates(ctx context.Context, cutoff time.Time) ([]P
 	return out, rows.Err()
 }
 
-func (s *pgxStore) markExpired(ctx context.Context, repo string, pr int) error {
-	_, err := s.pool.Exec(ctx,
-		`UPDATE previews SET status='expired', updated_at=NOW() WHERE repo_full_name=$1 AND pr_number=$2`,
-		repo, pr)
-	return err
+// GitHub can change a repository's capitalization without changing its Docker
+// identity. Only the latest active row for that identity can drive cleanup.
+const dockerExpiryFilter = `
+	p.repo_full_name=$1 AND p.pr_number=$2 AND p.commit_sha=$3 AND p.status='running' AND p.updated_at<$4
+	AND NOT EXISTS (
+		SELECT 1 FROM previews newer
+		WHERE LOWER(newer.repo_full_name)=LOWER(p.repo_full_name) AND newer.pr_number=p.pr_number
+		AND newer.status IN ('running','building','pending')
+		AND (newer.updated_at, newer.repo_full_name) > (p.updated_at, p.repo_full_name)
+	)`
+
+func (s *pgxStore) stillExpired(ctx context.Context, ref PreviewRef, cutoff time.Time) (bool, error) {
+	var eligible bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM previews p WHERE `+dockerExpiryFilter+`)`,
+		ref.Repo, ref.PR, ref.SHA, cutoff).Scan(&eligible)
+	return eligible, err
+}
+
+func (s *pgxStore) markExpired(ctx context.Context, ref PreviewRef, cutoff time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE previews p SET status='expired', updated_at=NOW() WHERE `+dockerExpiryFilter,
+		ref.Repo, ref.PR, ref.SHA, cutoff)
+	return tag.RowsAffected() > 0, err
 }
 
 // Reconcile aligns Docker containers labelled hatch.managed=true with the
@@ -986,129 +988,54 @@ func (d *Deployer) reconcileWithStore(ctx context.Context, store previewStore) e
 }
 
 func (d *Deployer) reconcileOrphanContainers(ctx context.Context, store previewStore) (int, error) {
-	filters := `{"label":["hatch.managed=true"]}`
-	q := url.Values{}
-	q.Set("all", "true")
-	q.Set("filters", filters)
-
-	req, err := http.NewRequestWithContext(ctx, "GET",
-		d.dockerURL("/containers/json?"+q.Encode()), nil)
+	containers, err := d.listManagedContainers(ctx, 0)
 	if err != nil {
-		return 0, fmt.Errorf("list containers req: %w", err)
-	}
-	resp, err := d.http.Do(req)
-	if err != nil {
-		return 0, fmt.Errorf("list containers do: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		b, _ := io.ReadAll(resp.Body)
-		return 0, fmt.Errorf("list containers http %d: %s", resp.StatusCode, truncate(string(b), 200))
+		return 0, err
 	}
 
-	var containers []struct {
-		ID     string            `json:"Id"`
-		Names  []string          `json:"Names"`
-		Labels map[string]string `json:"Labels"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&containers); err != nil {
-		return 0, fmt.Errorf("list containers decode: %w", err)
-	}
-
-	// Build the set of (slug, pr) keys that are currently considered active
-	// in the DB. Slug is derived from repo_full_name via slugify.
 	activeKeys, err := store.activePreviewKeys(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("load active previews: %w", err)
 	}
 
-	// Group containers by (slug, pr) so whole stacks are destroyed together.
-	// Preferred source is labels (hatch.slug / hatch.pr); we fall back to
-	// parsing the legacy name when labels are missing.
-	type group struct {
-		slug      string
-		pr        int
-		container []struct {
-			id   string
-			name string
-		}
-	}
-	groups := map[previewKey]*group{}
-
-	for _, c := range containers {
-		name := primaryContainerName(c.Names)
-		slug := c.Labels["hatch.slug"]
-		prStr := c.Labels["hatch.pr"]
-		var pr int
-		if slug != "" && prStr != "" {
-			n, err := strconv.Atoi(prStr)
-			if err != nil {
-				continue
-			}
-			pr = n
-		} else if name != "" {
-			s, p, ok := parsePreviewName(name)
-			if !ok {
-				continue
-			}
-			slug, pr = s, p
-		} else {
-			continue
-		}
-		k := previewKey{slug: slug, pr: pr}
-		g, ok := groups[k]
-		if !ok {
-			g = &group{slug: slug, pr: pr}
-			groups[k] = g
-		}
-		g.container = append(g.container, struct{ id, name string }{id: c.ID, name: name})
-	}
-
 	removed := 0
-	for k, g := range groups {
-		if activeKeys[k] {
+	orphanPreviews := make(map[previewLocator]bool)
+	for _, c := range containers {
+		key, ok := dockerPreviewOwner(c.Labels)
+		if c.ID == "" || !ok || activeKeys[key] {
 			continue
 		}
-		// Destroy every container in the orphan stack plus the network.
-		for _, c := range g.container {
-			target := c.name
-			if target == "" {
-				target = c.id
-			}
-			if err := d.remove(ctx, target); err != nil {
-				log.Printf("reconcile remove %s: %v", target, err)
-				continue
-			}
-			removed++
-			log.Printf("reconciled: removed orphan container %s", target)
+		orphanPreviews[key] = true
+		if err := d.remove(ctx, c.ID); err != nil {
+			log.Printf("reconcile remove %s: %v", c.ID, err)
+			continue
 		}
-		if err := d.removeNetwork(ctx, networkName(g.slug, g.pr)); err != nil {
-			log.Printf("reconcile remove network %s: %v", networkName(g.slug, g.pr), err)
+		removed++
+		log.Printf("reconciled: removed orphan container %s", c.ID)
+	}
+	for key := range orphanPreviews {
+		if err := d.removePreviewNetwork(ctx, key.repo, key.pr); err != nil {
+			log.Printf("reconcile remove network %s#%d: %v", key.repo, key.pr, err)
 		}
 	}
 	return removed, nil
 }
 
-type previewKey struct {
-	slug string
-	pr   int
-}
-
-func loadActivePreviewKeys(ctx context.Context, pool *pgxpool.Pool) (map[previewKey]bool, error) {
+func loadActivePreviewKeys(ctx context.Context, pool *pgxpool.Pool) (map[previewLocator]bool, error) {
 	rows, err := pool.Query(ctx,
 		`SELECT repo_full_name, pr_number FROM previews WHERE status IN ('running','building','pending')`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := make(map[previewKey]bool)
+	out := make(map[previewLocator]bool)
 	for rows.Next() {
 		var repo string
 		var pr int
 		if err := rows.Scan(&repo, &pr); err != nil {
 			return nil, err
 		}
-		out[previewKey{slug: slugify(repo), pr: pr}] = true
+		out[previewLocator{repo: strings.ToLower(repo), pr: pr}] = true
 	}
 	return out, rows.Err()
 }
@@ -1121,20 +1048,12 @@ func (d *Deployer) reconcileZombiePreviews(ctx context.Context, store previewSto
 
 	marked := 0
 	for _, p := range list {
-		slug := slugify(p.repo)
-		// Check 1: legacy single container name.
-		legacyName := fmt.Sprintf("hatch-preview-%s-%d", slug, p.pr)
-		exists, err := d.containerExists(ctx, legacyName)
+		stack, err := d.listStackContainers(ctx, p.repo, p.pr)
 		if err != nil {
-			log.Printf("reconcile inspect %s: %v", legacyName, err)
+			log.Printf("reconcile list containers for %s#%d: %v", p.repo, p.pr, err)
 			continue
 		}
-		if exists {
-			continue
-		}
-		// Check 2: any stack container labelled hatch.slug/hatch.pr.
-		stack, err := d.listStackContainers(ctx, slug, p.pr)
-		if err == nil && len(stack) > 0 {
+		if len(stack) > 0 {
 			continue
 		}
 		if err := store.markFailed(ctx, p.repo, p.pr); err != nil {
@@ -1145,27 +1064,6 @@ func (d *Deployer) reconcileZombiePreviews(ctx context.Context, store previewSto
 		log.Printf("reconciled: marked zombie preview %s#%d as failed", p.repo, p.pr)
 	}
 	return marked, nil
-}
-
-func (d *Deployer) containerExists(ctx context.Context, name string) (bool, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET",
-		d.dockerURL("/containers/"+url.PathEscape(name)+"/json"), nil)
-	if err != nil {
-		return false, fmt.Errorf("inspect req: %w", err)
-	}
-	resp, err := d.http.Do(req)
-	if err != nil {
-		return false, fmt.Errorf("inspect do: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return false, nil
-	}
-	if resp.StatusCode >= 400 {
-		b, _ := io.ReadAll(resp.Body)
-		return false, fmt.Errorf("inspect http %d: %s", resp.StatusCode, truncate(string(b), 200))
-	}
-	return true, nil
 }
 
 // StartTTLReaper launches a goroutine that periodically expires inactive
@@ -1212,27 +1110,42 @@ func (d *Deployer) reapOnce(ctx context.Context, store previewStore, ttl time.Du
 
 	days := int(ttl.Hours() / 24)
 	for _, ref := range batch {
-		d.expirePreview(passCtx, store, ref, days)
+		d.expirePreview(passCtx, store, ref, cutoff, days)
 	}
 }
 
-func (d *Deployer) expirePreview(ctx context.Context, store previewStore, ref PreviewRef, days int) {
+func (d *Deployer) expirePreview(ctx context.Context, store previewStore, ref PreviewRef, cutoff time.Time, days int) {
 	if d.kube != nil {
 		if err := d.enqueueKubeExpiry(ctx, ref, days); err != nil {
 			log.Printf("queue Kubernetes expiry %s#%d: %v", ref.Repo, ref.PR, err)
 		}
 		return
 	}
-	slug := slugify(ref.Repo)
-	if err := d.destroyStack(ctx, slug, ref.PR); err != nil {
+	lock := d.acquireLock(ref.Repo, ref.PR)
+	defer d.releaseLock(ref.Repo, ref.PR)
+	if !lock.TryLock() {
+		return
+	}
+	defer lock.Unlock()
+
+	eligible, err := store.stillExpired(ctx, ref, cutoff)
+	if err != nil {
+		log.Printf("reaper recheck %s#%d: %v", ref.Repo, ref.PR, err)
+		return
+	}
+	if !eligible {
+		return
+	}
+	if err := d.destroyStack(ctx, ref.Repo, ref.PR); err != nil {
 		log.Printf("reaper destroy stack %s#%d: %v", ref.Repo, ref.PR, err)
+		return
 	}
-	legacy := fmt.Sprintf("hatch-preview-%s-%d", slug, ref.PR)
-	if err := d.remove(ctx, legacy); err != nil {
-		log.Printf("reaper remove %s: %v", legacy, err)
-	}
-	if err := store.markExpired(ctx, ref.Repo, ref.PR); err != nil {
+	expired, err := store.markExpired(ctx, ref, cutoff)
+	if err != nil {
 		log.Printf("reaper mark expired %s#%d: %v", ref.Repo, ref.PR, err)
+		return
+	}
+	if !expired {
 		return
 	}
 	log.Printf("reaper: expired preview %s#%d after %dd inactivity", ref.Repo, ref.PR, days)
@@ -1256,42 +1169,6 @@ func (d *Deployer) expirePreview(ctx context.Context, store previewStore, ref Pr
 // status state machine.
 type hibernateNotifier interface {
 	OnHibernated(ctx context.Context, ref PreviewRef, days int)
-}
-
-func primaryContainerName(names []string) string {
-	for _, n := range names {
-		n = strings.TrimPrefix(n, "/")
-		if n != "" {
-			return n
-		}
-	}
-	return ""
-}
-
-// parsePreviewName reverses the hatch-preview-<slug>-<pr> naming.
-// Since the slug itself may contain dashes, we take the *last* dash as the
-// pr boundary. Returns the slug and PR number, but since slug→repo isn't
-// injective we return the slug as "repo" alias — callers query by it
-// carefully. In practice we match DB rows by iterating all previews in the
-// caller; here we return empty repo and rely on the caller using slug match.
-func parsePreviewName(name string) (slug string, pr int, ok bool) {
-	const prefix = "hatch-preview-"
-	if !strings.HasPrefix(name, prefix) {
-		return "", 0, false
-	}
-	rest := name[len(prefix):]
-	idx := strings.LastIndexByte(rest, '-')
-	if idx <= 0 || idx == len(rest)-1 {
-		return "", 0, false
-	}
-	var n int
-	for _, c := range rest[idx+1:] {
-		if c < '0' || c > '9' {
-			return "", 0, false
-		}
-		n = n*10 + int(c-'0')
-	}
-	return rest[:idx], n, true
 }
 
 func truncate(s string, n int) string {
