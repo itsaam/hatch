@@ -33,7 +33,7 @@
 .landing-header a { text-decoration: none; }
 .nav-links a, .mobile-menu nav a { color: #4b4643; font: var(--small-mono); }
 .nav-links a:hover, .mobile-menu nav a:hover { color: var(--landing-accent); }
-.landing-header .wordmark { color: var(--landing-accent); gap: 6px; }
+.landing-header .wordmark { color: var(--black); gap: 6px; }
 .landing-header .wordmark img { width: 27px; height: 27px; }
 .docs-search {
   display: flex;
@@ -90,7 +90,7 @@
 .hero-content :is(a, h1, p, .built-for) { pointer-events: auto; }
 .release-link { display: inline-flex; align-items: center; gap: 12px; text-decoration: none; font: var(--small-mono); }
 .release-link span {
-  background: var(--landing-accent);
+  background: var(--black);
   color: #fff;
   border-radius: 4px;
   padding: 10px 12px;
