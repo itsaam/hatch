@@ -151,6 +151,32 @@ private, configure pull-only credentials separately in `hatch-system` and patch
 the corresponding pod specs. Preview pods use an unbound default service account
 with token automount disabled. The kubelet uses pull credentials independently.
 
+## Approve prebuilt service images
+
+For an `image:` entry in `.hatch.yml`, Hatch looks up the exact reference in a
+list controlled by the instance administrator. It creates the workload with the
+approved digest. The default list contains `postgres:16-alpine` for the
+PostgreSQL template. Services with `build:` use the digest pushed by the
+dedicated BuildKit.
+
+Set `HATCH_KUBE_APPROVED_IMAGES` in the API ConfigMap to a JSON object to replace
+the default list. Include each alias used by your repositories, along with its
+approved `registry/repository@sha256:<digest>`. For example, this configuration
+adds Redis and retains PostgreSQL:
+
+```json
+{
+  "postgres:16-alpine": "docker.io/library/postgres@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
+  "redis:7-alpine": "docker.io/library/redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
+}
+```
+
+Use registries and images you trust, update the pins as security releases
+become available, and roll out the API after changing the list. Set the list
+to `{}` to require repository builds for all services. Review any existing
+previews that used direct images before enabling the new policy, since existing
+workloads keep their original image until they are removed or redeployed.
+
 ## Sync manually
 
 **Argo CD.** Adapt [the sample Application](argocd-application.example.yaml) with

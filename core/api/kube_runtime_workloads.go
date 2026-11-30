@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -20,6 +21,8 @@ type kubeFields = map[string]any
 const (
 	kubeMaxSecretData = 512 << 10
 	kubeReadyTimeout  = 2 * time.Minute
+
+	kubeDefaultPostgresImage = "docker.io/library/postgres@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d"
 )
 
 var (
@@ -42,11 +45,16 @@ func newKubeRuntime() (*kubeRuntime, error) {
 		seen[ns] = true
 		namespaces = append(namespaces, ns)
 	}
+	approvedImages, err := loadKubeApprovedImages(os.Getenv("HATCH_KUBE_APPROVED_IMAGES"))
+	if err != nil {
+		return nil, err
+	}
 	k := &kubeRuntime{
 		namespaces:      namespaces,
 		ingressClass:    strings.TrimSpace(os.Getenv("HATCH_KUBE_INGRESS_CLASS")),
 		tlsSecret:       strings.TrimSpace(os.Getenv("HATCH_KUBE_TLS_SECRET")),
 		imagePullSecret: strings.TrimSpace(os.Getenv("HATCH_KUBE_IMAGE_PULL_SECRET")),
+		approvedImages:  approvedImages,
 	}
 	if k.ingressClass == "" {
 		k.ingressClass = "traefik"
@@ -69,16 +77,36 @@ func newKubeRuntime() (*kubeRuntime, error) {
 	return k, nil
 }
 
-type kubeServicePlan struct {
-	name    string
-	service *ComposeService
-	image   string
-	port    int
-	probe   kubeFields
-	startup kubeFields
+func loadKubeApprovedImages(value string) (map[string]string, error) {
+	if strings.TrimSpace(value) == "" {
+		return map[string]string{"postgres:16-alpine": kubeDefaultPostgresImage}, nil
+	}
+	var images map[string]string
+	if err := json.Unmarshal([]byte(value), &images); err != nil || images == nil {
+		return nil, errors.New("HATCH_KUBE_APPROVED_IMAGES must be a JSON object mapping image aliases to immutable image references")
+	}
+	for alias, image := range images {
+		name, digest, _ := strings.Cut(image, "@")
+		registry, repo, _ := strings.Cut(name, "/")
+		if !validKubeImage(alias) || !validKubeImage(image) || !buildDigestPattern.MatchString(digest) ||
+			repo == "" || strings.Contains(repo, ":") || (registry != "localhost" && !strings.ContainsAny(registry, ".:")) {
+			return nil, errors.New("HATCH_KUBE_APPROVED_IMAGES requires valid aliases and registry/repository@sha256:<digest> references")
+		}
+	}
+	return images, nil
 }
 
-func planKubeServices(ctx context.Context, spec *ComposeSpec, host string, build func(context.Context, string, *ComposeService) (string, int, error)) ([]kubeServicePlan, error) {
+type kubeServicePlan struct {
+	name           string
+	service        *ComposeService
+	image          string
+	port           int
+	dependencyPort int
+	probe          kubeFields
+	startup        kubeFields
+}
+
+func (k *kubeRuntime) planServices(ctx context.Context, spec *ComposeSpec, host string, build func(context.Context, string, *ComposeService) (string, int, error)) ([]kubeServicePlan, error) {
 	if err := validateCompose(spec); err != nil {
 		return nil, err
 	}
@@ -90,15 +118,20 @@ func planKubeServices(ctx context.Context, spec *ComposeSpec, host string, build
 		return nil, err
 	}
 	for _, name := range order {
-		if err := validateKubeService(name, spec.Services[name]); err != nil {
+		svc := spec.Services[name]
+		if err := validateKubeService(name, svc); err != nil {
 			return nil, err
+		}
+		if strings.TrimSpace(svc.Build) == "" && k.approvedImages[svc.Image] == "" {
+			return nil, fmt.Errorf("kubernetes service %s uses an image not approved by the Hatch administrator", name)
 		}
 	}
 
 	plans := make([]kubeServicePlan, 0, len(order))
 	for _, name := range order {
 		svc := spec.Services[name]
-		image := svc.Image
+		image := k.approvedImages[svc.Image]
+		portImage := svc.Image
 		var detectedPort int
 		if strings.TrimSpace(svc.Build) != "" {
 			if build == nil {
@@ -111,13 +144,15 @@ func planKubeServices(ctx context.Context, spec *ComposeSpec, host string, build
 			if !validKubeImage(image) || detectedPort < 0 || detectedPort > 65535 {
 				return nil, fmt.Errorf("kubernetes builder returned an invalid image or port for service %s", name)
 			}
+			portImage = image
 		}
+		dependencyPort := kubeDependencyPort(name, portImage)
 		port := svc.Port
 		if port == 0 {
 			port = detectedPort
 		}
 		if port == 0 {
-			port = kubeDependencyPort(name, image)
+			port = dependencyPort
 		}
 		probe := kubeReadinessProbe(svc, port)
 		needsStartupProbe := svc.Healthcheck != nil && (port > 0 || svc.Expose)
@@ -131,7 +166,10 @@ func planKubeServices(ctx context.Context, spec *ComposeSpec, host string, build
 			startup = kubeTCPProbe(port)
 			startup["failureThreshold"] = 60
 		}
-		plans = append(plans, kubeServicePlan{name: name, service: svc, image: image, port: port, probe: probe, startup: startup})
+		plans = append(plans, kubeServicePlan{
+			name: name, service: svc, image: image, port: port, dependencyPort: dependencyPort,
+			probe: probe, startup: startup,
+		})
 	}
 	return plans, nil
 }
