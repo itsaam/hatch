@@ -56,6 +56,7 @@ const (
 	commentMentionAck     = "👀 On it."
 	commentMentionUnauthz = "🚫 Only the PR author or repository collaborators can use this command."
 	commentMentionClosed  = "🚫 Reopen this pull request before requesting a preview."
+	commentPreviewChanged = "The pull request changed while Hatch was handling the command. Request a new preview."
 )
 
 // handleIssueCommentEvent handles the `issue_comment` webhook event. It
@@ -146,29 +147,6 @@ func handleIssueCommentEvent(w http.ResponseWriter, r *http.Request, body []byte
 		}
 	}
 
-	if verb == verbDeploy && pr.State == "open" {
-		if requestedSHA != "" {
-			if !strings.EqualFold(requestedSHA, pr.Head.SHA) {
-				_, _ = app.CommentPR(ctx, ev.Installation.ID, owner, repo, ev.Issue.Number,
-					"That commit is no longer the head of this PR. Request a new preview for the current commit.")
-				writeOK(w)
-				return
-			}
-		} else if ownerCommandOnly {
-			if !buildCommitPattern.MatchString(pr.Head.SHA) {
-				http.Error(w, "invalid pull request head", http.StatusBadGateway)
-				return
-			}
-			reply := fmt.Sprintf("Review this commit, then comment `@%s preview %s` to approve a build of that exact commit.", strings.TrimPrefix(botHandle, "@"), pr.Head.SHA)
-			if _, err := app.CommentPR(ctx, ev.Installation.ID, owner, repo, ev.Issue.Number, reply); err != nil {
-				http.Error(w, "internal", http.StatusInternalServerError)
-				return
-			}
-			writeOK(w)
-			return
-		}
-	}
-
 	ref := PreviewRef{
 		Repo:           ev.Repository.FullName,
 		PR:             ev.Issue.Number,
@@ -184,8 +162,31 @@ func handleIssueCommentEvent(w http.ResponseWriter, r *http.Request, body []byte
 			writeOK(w)
 			return
 		}
-		// Track the preview as pending and (re)post the sticky comment so the
-		// deployer's notifier has a comment id to update.
+		if !buildCommitPattern.MatchString(pr.Head.SHA) || pr.Head.Ref == "" {
+			http.Error(w, "invalid pull request head", http.StatusBadGateway)
+			return
+		}
+		if requestedSHA != "" && requestedSHA != pr.Head.SHA {
+			ref.SHA = requestedSHA
+			contains, err := app.pullRequestContainsCommit(ctx, ref, pr.Head.SHA)
+			if errors.Is(err, errStaleOwnerApproval) {
+				_, _ = app.CommentPR(ctx, ev.Installation.ID, owner, repo, ev.Issue.Number, commentPreviewChanged)
+				writeOK(w)
+				return
+			}
+			if err != nil {
+				log.Printf("issue_comment: verify commit for %s#%d: %v", ref.Repo, ref.PR, err)
+				http.Error(w, "could not verify preview commit", http.StatusBadGateway)
+				return
+			}
+			if !contains {
+				_, _ = app.CommentPR(ctx, ev.Installation.ID, owner, repo, ev.Issue.Number,
+					"That commit is not part of this pull request. Use a full SHA from its Commits tab.")
+				writeOK(w)
+				return
+			}
+		}
+		// Track the preview as pending so status updates can use the sticky comment.
 		var err error
 		if deployer.kube != nil {
 			var approvedAt *time.Time
@@ -197,15 +198,16 @@ func handleIssueCommentEvent(w http.ResponseWriter, r *http.Request, body []byte
 				}
 				approvedAt = &ev.Comment.CreatedAt
 				read = func(ctx context.Context, ref PreviewRef) (*pullState, error) {
+					ref.SHA = pr.Head.SHA
 					return app.ownerPreviewPullState(ctx, ref, *approvedAt)
 				}
 			}
 			var queued bool
 			queued, err = deployer.queueKubeObservedPullRequest(ctx, ref, kubePullRedeploy, ev.Comment.ID,
-				requestedSHA != "", approvedAt, read)
+				pr.Head.SHA, approvedAt, read)
 			if errors.Is(err, errStaleOwnerApproval) {
 				_, _ = app.CommentPR(ctx, ev.Installation.ID, owner, repo, ev.Issue.Number,
-					"The PR changed after this command was created. Confirm the current commit again after reopening.")
+					commentPreviewChanged)
 				writeOK(w)
 				return
 			}

@@ -172,7 +172,8 @@ services:
     <table>
       <thead><tr><th>PR comment</th><th>Action</th></tr></thead>
       <tbody>
-        <tr><td><code>@hatchpr preview</code></td><td>Create or update a preview. Put the command alone in the comment.</td></tr>
+        <tr><td><code>@hatchpr preview</code></td><td>Create or update a preview from the current PR head. Put the command alone in the comment.</td></tr>
+        <tr><td><code>@hatchpr preview &lt;full-commit-sha&gt;</code></td><td>Build a specific commit listed on the PR.</td></tr>
         <tr><td><code>@hatchpr stop</code></td><td>Remove the current preview.</td></tr>
       </tbody>
     </table>

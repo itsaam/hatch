@@ -307,35 +307,38 @@ func (d *Deployer) ownerPreviewJobPullState(ctx context.Context, job kubeOperati
 	if d.app == nil || job.ref.InstallationID == 0 {
 		return nil, errStaleOwnerApproval
 	}
-	approvedAt, err := d.ownerPreviewJobApproval(ctx, job)
+	approvedAt, head, err := d.ownerPreviewJobApproval(ctx, job)
 	if err != nil {
 		return nil, err
 	}
-	state, err := d.app.ownerPreviewPullState(ctx, job.ref, approvedAt)
+	ref := job.ref
+	ref.SHA = head
+	state, err := d.app.ownerPreviewPullState(ctx, ref, approvedAt)
 	if err != nil {
 		return nil, err
 	}
 	// A signed close can arrive while GitHub's view still says open.
-	_, err = d.ownerPreviewJobApproval(ctx, job)
+	_, _, err = d.ownerPreviewJobApproval(ctx, job)
 	return state, err
 }
 
-func (d *Deployer) ownerPreviewJobApproval(ctx context.Context, job kubeOperation) (time.Time, error) {
+func (d *Deployer) ownerPreviewJobApproval(ctx context.Context, job kubeOperation) (time.Time, string, error) {
 	var approvedAt time.Time
-	err := d.pool.QueryRow(ctx, `SELECT s.owner_approved_at FROM kube_operations op
+	var head string
+	err := d.pool.QueryRow(ctx, `SELECT s.owner_approved_at, s.head_sha FROM kube_operations op
 		JOIN kube_pull_request_events s USING (repo_full_name, pr_number)
-		WHERE op.id=$1 AND s.head_sha=$2 AND s.owner_approved_at IS NOT NULL
+		WHERE op.id=$1 AND s.owner_approved_sha=$2 AND s.owner_approved_at IS NOT NULL
 		AND (s.last_closed_at IS NULL OR s.last_closed_at < s.owner_approved_at)
 		AND NOT EXISTS (
 			SELECT 1 FROM kube_github_deliveries delivery
 			WHERE lower(delivery.repo_full_name)=lower(op.repo_full_name)
 			  AND delivery.pr_number=op.pr_number AND delivery.closed
 			  AND delivery.source_updated_at >= s.owner_approved_at
-		)`, job.id, job.ref.SHA).Scan(&approvedAt)
+		)`, job.id, job.ref.SHA).Scan(&approvedAt, &head)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = errStaleOwnerApproval
 	}
-	return approvedAt, err
+	return approvedAt, head, err
 }
 
 func (d *Deployer) checkKubePublication(ctx context.Context, job kubeOperation) error {

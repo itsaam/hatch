@@ -38,11 +38,11 @@ func (d *Deployer) githubPullState(ctx context.Context, ref PreviewRef) (*pullSt
 }
 
 func (d *Deployer) queueKubePullRequest(ctx context.Context, ref PreviewRef, intent kubePullIntent, commentID int64, read pullStateReader) (bool, error) {
-	return d.queueKubeObservedPullRequest(ctx, ref, intent, commentID, false, nil, read)
+	return d.queueKubeObservedPullRequest(ctx, ref, intent, commentID, "", nil, read)
 }
 
-func (d *Deployer) queueKubeObservedPullRequest(ctx context.Context, ref PreviewRef, intent kubePullIntent, commentID int64, pinned bool, approvedAt *time.Time, read pullStateReader) (bool, error) {
-	var queued bool
+func (d *Deployer) queueKubeObservedPullRequest(ctx context.Context, ref PreviewRef, intent kubePullIntent, commentID int64, expectedHead string, approvedAt *time.Time, read pullStateReader) (bool, error) {
+	var queued, stale bool
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		// GitHub webhook timestamps cannot order changes within one second.
 		// Serialize the fresh read and its queue write for this PR. No Kubernetes
@@ -55,6 +55,10 @@ func (d *Deployer) queueKubeObservedPullRequest(ctx context.Context, ref Preview
 			return err
 		}
 		pr, err := read(ctx, ref)
+		if errors.Is(err, errStaleOwnerApproval) && commentID != 0 {
+			stale = true
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -78,17 +82,21 @@ func (d *Deployer) queueKubeObservedPullRequest(ctx context.Context, ref Preview
 			if intent == kubePullChanged && pr.Head.SHA != ref.SHA {
 				return errAwaitingGitHub
 			}
-			if pinned && pr.Head.SHA != ref.SHA {
-				// This command observed a different head. Record it without
-				// scheduling a build, so a redelivery cannot build the new head.
+			if expectedHead != "" && pr.Head.SHA != expectedHead {
+				// Commit the command record so a redelivery cannot select a new head.
+				stale = true
 				return nil
 			}
-			ref.SHA, ref.Branch = pr.Head.SHA, pr.Head.Ref
+			if expectedHead == "" {
+				ref.SHA = pr.Head.SHA
+			}
+			ref.Branch = pr.Head.Ref
 		}
 
 		tag, err := tx.Exec(ctx, `INSERT INTO kube_pull_request_events AS previous
-			(repo_full_name, pr_number, head_sha, closed, owner_approved_at)
-			SELECT $1,$2,$3,$4,$6::timestamptz
+			(repo_full_name, pr_number, head_sha, closed, owner_approved_at, owner_approved_sha)
+			SELECT $1,$2,$3,$4,$6::timestamptz,
+			    CASE WHEN $6::timestamptz IS NOT NULL THEN $7::text END
 			WHERE $6::timestamptz IS NULL OR NOT EXISTS (
 			    SELECT 1 FROM kube_github_deliveries
 			    WHERE lower(repo_full_name)=lower($1) AND pr_number=$2 AND closed
@@ -96,13 +104,14 @@ func (d *Deployer) queueKubeObservedPullRequest(ctx context.Context, ref Preview
 			)
 			ON CONFLICT (repo_full_name, pr_number) DO UPDATE
 			SET head_sha=EXCLUDED.head_sha, closed=EXCLUDED.closed,
-			    owner_approved_at=COALESCE(EXCLUDED.owner_approved_at, previous.owner_approved_at)
+			    owner_approved_at=COALESCE(EXCLUDED.owner_approved_at, previous.owner_approved_at),
+			    owner_approved_sha=COALESCE(EXCLUDED.owner_approved_sha, previous.owner_approved_sha)
 			WHERE ($6::timestamptz IS NULL OR
 			      ((previous.last_closed_at IS NULL OR previous.last_closed_at < $6)
 			   AND (previous.owner_approved_at IS NULL OR previous.owner_approved_at <= $6)))
 			  AND (previous.closed IS DISTINCT FROM EXCLUDED.closed
 			    OR previous.head_sha IS DISTINCT FROM EXCLUDED.head_sha
-			    OR $5::boolean)`, ref.Repo, ref.PR, pr.Head.SHA, closed, intent == kubePullRedeploy && !closed, approvedAt)
+			    OR $5::boolean)`, ref.Repo, ref.PR, pr.Head.SHA, closed, intent == kubePullRedeploy && !closed, approvedAt, ref.SHA)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
@@ -112,6 +121,9 @@ func (d *Deployer) queueKubeObservedPullRequest(ctx context.Context, ref Preview
 		queued = !closed
 		return nil
 	})
+	if err == nil && stale {
+		return false, errStaleOwnerApproval
+	}
 	return queued && err == nil, err
 }
 

@@ -61,6 +61,14 @@ func TestKubeQueuePostgreSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := PreviewRef{Repo: "acme/app", PR: 123, Branch: "fix", SHA: strings.Repeat("a", 40)}
+	mustExec(pool, `INSERT INTO kube_pull_request_events (repo_full_name, pr_number, head_sha, owner_approved_at, closed)
+		VALUES ('legacy/preview', 1, $1, NOW(), false)`, ref.SHA)
+	mustExec(pool, migrationKubeOwnerPreviewCommit)
+	var legacySHA string
+	if err := pool.QueryRow(ctx, `SELECT owner_approved_sha FROM kube_pull_request_events
+		WHERE repo_full_name='legacy/preview' AND pr_number=1`).Scan(&legacySHA); err != nil || legacySHA != ref.SHA {
+		t.Fatalf("previous approval was not backfilled: SHA=%q err=%v", legacySHA, err)
+	}
 	mustExec(pool, `INSERT INTO previews (repo_full_name, pr_number, branch, commit_sha, status) VALUES ($1,$2,$3,$4,'pending')`, ref.Repo, ref.PR, ref.Branch, ref.SHA)
 	if !d.enqueueKubeOperation(ref, "deploy") {
 		t.Fatal("enqueue initial deploy")
@@ -300,7 +308,7 @@ func TestKubeQueuePostgreSQL(t *testing.T) {
 	}
 
 	commandReader := reader(fixturePull(newHead, "open"))
-	if queued, err := d.queueKubeObservedPullRequest(ctx, ref, kubePullRedeploy, 124, true, nil, commandReader); queued || err != nil {
+	if queued, err := d.queueKubeObservedPullRequest(ctx, ref, kubePullRedeploy, 124, ref.SHA, nil, commandReader); queued || !errors.Is(err, errStaleOwnerApproval) {
 		t.Fatalf("command for an old head queued a build: queued=%v, err=%v", queued, err)
 	}
 	if queued, err := d.queueKubePullRequest(ctx, newHead, kubePullRedeploy, 124, commandReader); queued || err != nil {
@@ -340,18 +348,22 @@ func TestKubeQueuePostgreSQL(t *testing.T) {
 
 func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 	const sha = "f2daa6382a9064a8c1086b5f669f113eb84cf719"
+	const previous = "a7cafdd5af8e7ccbf70b1efdb9d5f85a06bcc796"
+	const unrelated = "3a8a5f897671eb8bacc2d2b46fc2649e37013bea"
 	d.kube = &kubeRuntime{}
 	for _, tc := range []struct {
-		repo, author, command string
-		reopened              bool
+		repo, author, command, wantSHA string
 	}{
-		{"solo", "itsaam", "@hatchpr preview " + sha, false},
-		{"shared", "collaborator", "@hatchpr preview " + sha, false},
-		{"reopened", "collaborator", "@hatchpr preview " + sha, true},
+		{"solo", "itsaam", "@hatchpr preview", sha},
+		{"shared", "collaborator", "@hatchpr preview " + sha, sha},
+		{"previous", "collaborator", "@hatchpr preview " + previous, previous},
+		{"reopened", "collaborator", "@hatchpr preview", ""},
+		{"unrelated", "itsaam", "@hatchpr preview " + unrelated, ""},
 	} {
 		t.Run(tc.repo, func(t *testing.T) {
 			fullName := "itsaam/" + tc.repo
 			closeDuringRead := make(chan time.Time, 1)
+			headChanged := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/repos/" + fullName + "/pulls/42":
@@ -368,10 +380,18 @@ func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 					default:
 					}
 					events := "[]"
-					if tc.reopened {
+					if tc.repo == "reopened" {
 						events = `[{"createdAt":"2026-11-27T00:01:00Z"}]`
 					}
-					fmt.Fprintf(w, `{"data":{"repository":{"pullRequest":{"state":"OPEN","headRefName":"test","headRefOid":%q,"headRepository":{"nameWithOwner":%q},"timelineItems":{"nodes":%s}}}}}`, sha, fullName, events)
+					head := sha
+					select {
+					case <-headChanged:
+						head = unrelated
+					default:
+					}
+					fmt.Fprintf(w, `{"data":{"repository":{"pullRequest":{"state":"OPEN","headRefName":"test","headRefOid":%q,
+						"headRepository":{"nameWithOwner":%q},"timelineItems":{"nodes":%s},
+						"commits":{"nodes":[{"commit":{"oid":%q}},{"commit":{"oid":%q}}],"pageInfo":{"hasPreviousPage":false}}}}}}`, head, fullName, events, previous, sha)
 				case "/repos/" + fullName + "/issues/42/comments":
 					w.WriteHeader(http.StatusCreated)
 					io.WriteString(w, `{"id":123}`)
@@ -408,22 +428,28 @@ func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 			err := d.pool.QueryRow(ctx, `SELECT p.commit_sha, k.operation, k.id FROM previews p
 				JOIN kube_operations k USING (repo_full_name, pr_number)
 				WHERE p.repo_full_name=$1 AND p.pr_number=42`, fullName).Scan(&gotSHA, &operation, &operationID)
-			if tc.reopened {
+			if tc.wantSHA == "" {
 				if !errors.Is(err, pgx.ErrNoRows) {
-					t.Fatalf("older owner command survived reopening: SHA=%q operation=%q err=%v", gotSHA, operation, err)
+					t.Fatalf("ineligible owner command queued: SHA=%q operation=%q err=%v", gotSHA, operation, err)
 				}
 				return
 			}
-			if err != nil || gotSHA != sha || operation != "deploy" {
-				t.Fatalf("queued GitHub command = (%q, %q, %v), want a deploy for %s", gotSHA, operation, err, sha)
+			if err != nil || gotSHA != tc.wantSHA || operation != "deploy" {
+				t.Fatalf("queued GitHub command = (%q, %q, %v), want a deploy for %s", gotSHA, operation, err, tc.wantSHA)
 			}
-			if tc.repo != "solo" {
-				return
-			}
-			ref := PreviewRef{Repo: fullName, PR: 42, SHA: sha, InstallationID: 123}
+			ref := PreviewRef{Repo: fullName, PR: 42, SHA: tc.wantSHA, InstallationID: 123}
 			job := kubeOperation{id: operationID, ref: ref}
 			if _, err := d.ownerPreviewJobPullState(ctx, job); err != nil {
 				t.Fatalf("valid worker approval was rejected: %v", err)
+			}
+			if tc.repo == "previous" {
+				close(headChanged)
+				if _, err := d.ownerPreviewJobPullState(ctx, job); !errors.Is(err, errStaleOwnerApproval) {
+					t.Fatalf("historical approval survived a head change: %v", err)
+				}
+			}
+			if tc.repo != "solo" {
+				return
 			}
 			closeDuringRead <- time.Date(2026, 11, 27, 0, 0, 1, 0, time.UTC)
 			if _, err := d.ownerPreviewJobPullState(ctx, job); !errors.Is(err, errStaleOwnerApproval) {
@@ -454,7 +480,7 @@ func testOwnerCloseOrdering(t *testing.T, d *Deployer) {
 	}
 	assertCommand := func(id int64, at time.Time, want bool) {
 		t.Helper()
-		got, err := d.queueKubeObservedPullRequest(ctx, ref, kubePullRedeploy, id, true, &at, readOpen)
+		got, err := d.queueKubeObservedPullRequest(ctx, ref, kubePullRedeploy, id, ref.SHA, &at, readOpen)
 		if got != want || err != nil {
 			t.Fatalf("command %d queued=%v, err=%v, want %v", id, got, err, want)
 		}

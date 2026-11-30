@@ -26,7 +26,7 @@ Self-hosted previews for GitHub pull requests. Run the app, database, and suppor
 
 3. Open a PR and comment `@hatchpr preview` on its own. Hatch posts the preview link on the PR.
 
-Repeat the command after pushing a commit. To build automatically, set `previews.trigger: auto` explicitly. Closing the PR removes the preview and its temporary data.
+The command builds the current PR head. To build an earlier commit from that PR, comment `@hatchpr preview <full-commit-sha>`. To build automatically, set `previews.trigger: auto` explicitly. Closing the PR removes the preview and its temporary data.
 
 The [Node and PostgreSQL demo](https://github.com/itsaam/hatch-demo-node) shows a multi-service configuration. The [CLI](cli/README.md) can generate a starting configuration for your repository.
 

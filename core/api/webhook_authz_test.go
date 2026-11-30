@@ -213,14 +213,13 @@ func TestWebhookOwnerCommandOnly(t *testing.T) {
 	}
 }
 
-func TestOwnerPreviewRequiresCurrentCommit(t *testing.T) {
+func TestOwnerPreviewRejectsUnlistedCommit(t *testing.T) {
 	const current = "f2daa6382a9064a8c1086b5f669f113eb84cf719"
 	const previous = "a7cafdd5af8e7ccbf70b1efdb9d5f85a06bcc796"
 	for _, tc := range []struct {
 		name, command, reply string
 	}{
-		{"owner preview requires a SHA", "@hatchpr preview", "@hatchpr preview " + current},
-		{"older explicit SHA is rejected", "@hatchpr preview " + previous, "no longer the head"},
+		{"unlisted explicit SHA is rejected", "@hatchpr preview " + previous, "not part of this pull request"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			replies := make(chan string, 1)
@@ -228,6 +227,10 @@ func TestOwnerPreviewRequiresCurrentCommit(t *testing.T) {
 				switch r.URL.Path {
 				case "/repos/itsaam/demo/pulls/42":
 					fmt.Fprintf(w, `{"state":"open","user":{"login":"itsaam"},"head":{"sha":%q,"ref":"test","repo":{"full_name":"itsaam/demo"}}}`, current)
+				case "/graphql":
+					fmt.Fprintf(w, `{"data":{"repository":{"pullRequest":{"state":"OPEN","headRefOid":%q,
+						"headRepository":{"nameWithOwner":"itsaam/demo"},
+						"commits":{"nodes":[{"commit":{"oid":%q}}],"pageInfo":{"hasPreviousPage":false}}}}}}`, current, current)
 				case "/repos/itsaam/demo/issues/42/comments":
 					var comment struct{ Body string }
 					if err := json.NewDecoder(r.Body).Decode(&comment); err != nil {
