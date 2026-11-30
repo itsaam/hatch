@@ -353,24 +353,11 @@ func (d *Deployer) Destroy(ref PreviewRef) error {
 	return nil
 }
 
-// pruneOldImagesForStack prunes outdated tags for every service in the spec
-// that has a build context. Services running from a pulled image are left
-// untouched.
-func (d *Deployer) pruneOldImagesForStack(ctx context.Context, slug string, pr int, sha string, spec *ComposeSpec) error {
-	current := make(map[string]bool)
-	for name, svc := range spec.Services {
-		if svc != nil && strings.TrimSpace(svc.Build) != "" {
-			current[buildTag(slug, pr, name, sha)] = true
-		}
-	}
-	return d.pruneImagesByPrefix(ctx, composeContainerName(slug, pr, ""), current)
-}
-
 func (d *Deployer) releaseDockerStack(ctx context.Context, ref PreviewRef) error {
 	if err := d.destroyStack(ctx, ref.Repo, ref.PR); err != nil {
 		return err
 	}
-	return d.pruneImagesByPrefix(ctx, composeContainerName(dockerRepoSlug(ref.Repo), ref.PR, ""), nil)
+	return d.pruneImagesByPrefix(ctx, composeContainerName(dockerRepoSlug(ref.Repo), ref.PR, ""), false)
 }
 
 func (d *Deployer) build(ctx context.Context, repo string, pr int, sha, service, tag, dockerfile string, installationID int64) error {
@@ -811,9 +798,9 @@ func slugify(s string) string {
 	return strings.Trim(s, "-")
 }
 
-// pruneImagesByPrefix removes matching tags that the current preview does not
-// need. Docker preserves images with remaining references.
-func (d *Deployer) pruneImagesByPrefix(ctx context.Context, prefix string, keep map[string]bool) error {
+// pruneImagesByPrefix removes owned tags after their preview is withdrawn.
+// A rebuild must not overwrite a tag the engine refused to remove.
+func (d *Deployer) pruneImagesByPrefix(ctx context.Context, prefix string, requireRemoval bool) error {
 	req, err := http.NewRequestWithContext(ctx, "GET",
 		d.dockerURL("/images/json?all=0"), nil)
 	if err != nil {
@@ -840,11 +827,13 @@ func (d *Deployer) pruneImagesByPrefix(ctx context.Context, prefix string, keep 
 	var failed error
 	for _, img := range images {
 		for _, tag := range img.RepoTags {
-			if !strings.HasPrefix(tag, prefix) || keep[tag] {
+			if !strings.HasPrefix(tag, prefix) {
 				continue
 			}
 			if err := d.removeImage(ctx, tag); err != nil {
-				failed = errors.Join(failed, fmt.Errorf("prune image %s: %w", tag, err))
+				if requireRemoval || !errors.Is(err, errDockerImageInUse) {
+					failed = errors.Join(failed, fmt.Errorf("prune image %s: %w", tag, err))
+				}
 			} else {
 				log.Printf("pruned image %s", tag)
 			}
@@ -852,6 +841,8 @@ func (d *Deployer) pruneImagesByPrefix(ctx context.Context, prefix string, keep 
 	}
 	return failed
 }
+
+var errDockerImageInUse = errors.New("Docker image is still in use")
 
 func (d *Deployer) removeImage(ctx context.Context, ref string) error {
 	req, err := http.NewRequestWithContext(ctx, "DELETE",
@@ -865,8 +856,7 @@ func (d *Deployer) removeImage(ctx context.Context, ref string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusConflict {
-		// Image in use by a running container — expected for the current tag.
-		return nil
+		return errDockerImageInUse
 	}
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode < 400 {
 		return nil
@@ -1052,7 +1042,7 @@ func (d *Deployer) reconcileOrphanContainers(ctx context.Context, store previewS
 			log.Printf("reconcile remove network %s#%d: %v", key.repo, key.pr, err)
 			continue
 		}
-		if err := d.pruneImagesByPrefix(ctx, composeContainerName(dockerRepoSlug(key.repo), key.pr, ""), nil); err != nil {
+		if err := d.pruneImagesByPrefix(ctx, composeContainerName(dockerRepoSlug(key.repo), key.pr, ""), false); err != nil {
 			log.Printf("reconcile prune images %s#%d: %v", key.repo, key.pr, err)
 		}
 	}

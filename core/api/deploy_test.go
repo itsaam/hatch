@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -68,12 +69,6 @@ func TestPruneOldImages(t *testing.T) {
 		// Extract the ref after /v1.43/images/ and before the query
 		// portion. Paths look like /v1.43/images/<escaped ref>.
 		ref := strings.TrimPrefix(r.URL.Path, "/v1.43/images/")
-		if ref == currentTag {
-			// Simulate docker refusing to delete an image currently in use.
-			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(`{"message":"image is in use"}`))
-			return
-		}
 		deleted.Store(ref, true)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`[]`))
@@ -83,18 +78,17 @@ func TestPruneOldImages(t *testing.T) {
 	defer srv.Close()
 
 	d := newTestDeployer(t, srv)
-	spec := &ComposeSpec{Services: map[string]*ComposeService{"web": {Build: "."}}}
-	if err := d.pruneOldImagesForStack(t.Context(), slug, pr, "abcd123", spec); err != nil {
-		t.Fatalf("pruneOldImagesForStack: %v", err)
+	if err := d.pruneImagesByPrefix(t.Context(), composeContainerName(slug, pr, ""), true); err != nil {
+		t.Fatalf("pruneImagesByPrefix: %v", err)
 	}
 
-	wantDeleted := []string{oldTag1, oldTag2, removedService}
+	wantDeleted := []string{currentTag, oldTag1, oldTag2, removedService}
 	for _, tag := range wantDeleted {
 		if _, ok := deleted.Load(tag); !ok {
 			t.Errorf("expected %s to be deleted", tag)
 		}
 	}
-	for _, tag := range []string{currentTag, otherRepo, unrelated, legacyTag} {
+	for _, tag := range []string{otherRepo, unrelated, legacyTag} {
 		if _, ok := deleted.Load(tag); ok {
 			t.Errorf("tag %s should NOT have been deleted", tag)
 		}
@@ -105,7 +99,6 @@ func TestPruneOldImages_IgnoresInUse(t *testing.T) {
 	t.Parallel()
 
 	const prefix = "hatch-v2-pr-demo-1-web:"
-	const currentTag = prefix + "abc1234"
 	const oldTag = prefix + "def5678"
 
 	mux := http.NewServeMux()
@@ -124,8 +117,11 @@ func TestPruneOldImages_IgnoresInUse(t *testing.T) {
 	defer srv.Close()
 
 	d := newTestDeployer(t, srv)
-	if err := d.pruneImagesByPrefix(t.Context(), prefix, map[string]bool{currentTag: true}); err != nil {
+	if err := d.pruneImagesByPrefix(t.Context(), prefix, false); err != nil {
 		t.Fatalf("pruneOldImages should swallow 409s: %v", err)
+	}
+	if err := d.pruneImagesByPrefix(t.Context(), prefix, true); !errors.Is(err, errDockerImageInUse) {
+		t.Fatalf("a rebuild should require removal of conflicting tags: %v", err)
 	}
 }
 

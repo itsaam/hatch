@@ -209,9 +209,9 @@ func (d *Deployer) deployCompose(ctx context.Context, ref PreviewRef, spec *Comp
 	if err != nil {
 		return fmt.Errorf("reserve preview network: %w", err)
 	}
-	// Clean previous revisions after withdrawing their containers and
-	// before importing new images. Failed rollouts must not grow the cache.
-	if err := d.pruneOldImagesForStack(ctx, slug, ref.PR, ref.SHA, spec); err != nil {
+	// A rebuild of the same SHA can produce a different image. Remove all
+	// old aliases before the build, including the alias it will write.
+	if err := d.pruneImagesByPrefix(ctx, composeContainerName(slug, ref.PR, ""), true); err != nil {
 		return fmt.Errorf("prune replaced preview images: %w", err)
 	}
 

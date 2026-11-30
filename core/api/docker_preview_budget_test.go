@@ -356,7 +356,11 @@ func TestRepeatedFailedDockerDeploysReclaimPreviousBuildImages(t *testing.T) {
 			delete(images, strings.TrimPrefix(path, "/v1.43/images/"))
 			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodPost && path == "/v1.43/build":
-			images[r.URL.Query().Get("t")] = true
+			tag := r.URL.Query().Get("t")
+			if images[tag] {
+				t.Error("a rebuild would overwrite the same commit tag")
+			}
+			images[tag] = true
 			io.WriteString(w, "{\"stream\":\"fixture built\"}\n")
 		case r.Method == http.MethodGet && strings.HasPrefix(path, "/v1.43/images/") && strings.HasSuffix(path, "/json"):
 			fmt.Fprintf(w, `{"Id":%q,"Config":{}}`, "sha256:"+strings.Repeat("a", 64))
@@ -380,7 +384,7 @@ func TestRepeatedFailedDockerDeploysReclaimPreviousBuildImages(t *testing.T) {
 	})}
 	spec := &ComposeSpec{Version: 1, Services: map[string]*ComposeService{"web": {Build: "."}}}
 	ref := PreviewRef{Repo: "acme/demo", PR: 7}
-	for _, sha := range []string{"deadbee", "abcdefa", "cafe123"} {
+	for _, sha := range []string{"deadbee", "deadbee", "abcdefa", "cafe123"} {
 		ref.SHA = sha
 		if err := d.deployCompose(t.Context(), ref, spec, nil); err == nil || !strings.Contains(err.Error(), "exited before becoming ready") {
 			t.Fatalf("expected an application failure after the successful build: %v", err)
