@@ -221,6 +221,8 @@ jobs:
         with:
           images: ${{ matrix.image }}
           flavor: latest=false
+          labels: |
+            org.opencontainers.image.licenses=PolyForm-Noncommercial-1.0.0
           tags: |
             type=sha,format=long
             type=edge
