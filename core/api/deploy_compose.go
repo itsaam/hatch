@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -55,6 +56,9 @@ func buildTag(slug string, pr int, service, sha string) string {
 // env, named endpoints with aliases, healthcheck).
 type composeCreateBody struct {
 	Image        string              `json:"Image"`
+	Entrypoint   []string            `json:"Entrypoint,omitempty"`
+	Cmd          []string            `json:"Cmd,omitempty"`
+	User         string              `json:"User,omitempty"`
 	Env          []string            `json:"Env,omitempty"`
 	Labels       map[string]string   `json:"Labels"`
 	HostConfig   composeHostConfig   `json:"HostConfig"`
@@ -64,9 +68,15 @@ type composeCreateBody struct {
 }
 
 type composeHostConfig struct {
-	RestartPolicy restartPolicy `json:"RestartPolicy"`
-	Memory        int64         `json:"Memory,omitempty"`   // bytes; 0 = unlimited
-	NanoCPUs      int64         `json:"NanoCpus,omitempty"` // cpu × 1e9
+	RestartPolicy  restartPolicy     `json:"RestartPolicy"`
+	NetworkMode    string            `json:"NetworkMode"`
+	Memory         int64             `json:"Memory,omitempty"`
+	NanoCPUs       int64             `json:"NanoCpus,omitempty"`
+	PidsLimit      int64             `json:"PidsLimit,omitempty"`
+	ReadonlyRootfs bool              `json:"ReadonlyRootfs,omitempty"`
+	CapDrop        []string          `json:"CapDrop,omitempty"`
+	SecurityOpt    []string          `json:"SecurityOpt,omitempty"`
+	Sysctls        map[string]string `json:"Sysctls,omitempty"`
 }
 
 // Default resource caps applied when `limits:` is absent in .hatch.yml. A
@@ -158,7 +168,7 @@ func (d *Deployer) preparePreviewSpec(ctx context.Context, ref PreviewRef, spec 
 	}
 }
 
-func (d *Deployer) deployCompose(ctx context.Context, ref PreviewRef, spec *ComposeSpec, app *AppClient) error {
+func (d *Deployer) deployCompose(ctx context.Context, ref PreviewRef, spec *ComposeSpec, app *AppClient) (result error) {
 	slug := dockerRepoSlug(ref.Repo)
 	host := dockerPreviewHost(slug, ref.PR, d.domain)
 	d.preparePreviewSpec(ctx, ref, spec, host)
@@ -172,6 +182,13 @@ func (d *Deployer) deployCompose(ctx context.Context, ref PreviewRef, spec *Comp
 		return fmt.Errorf("clean previous preview: %w", err)
 	}
 
+	defer func() {
+		if result != nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			result = errors.Join(result, d.stopFailedStack(cleanup, ref.Repo, ref.PR))
+		}
+	}()
 	if err := d.ensureNetwork(ctx, ref.Repo, ref.PR); err != nil {
 		return fmt.Errorf("create network: %w", err)
 	}
@@ -197,6 +214,10 @@ func (d *Deployer) deployCompose(ctx context.Context, ref PreviewRef, spec *Comp
 	}
 
 	exposed := ExposedService(spec)
+	var relayAlias, relayPort string
+	if exposed != "" {
+		relayAlias = "hatch-upstream-" + strings.ToLower(rand.Text())
+	}
 
 	for _, name := range order {
 		svc := spec.Services[name]
@@ -210,16 +231,19 @@ func (d *Deployer) deployCompose(ctx context.Context, ref PreviewRef, spec *Comp
 			}
 		}
 
-		port := "80"
-		if svc.Port > 0 {
-			port = fmt.Sprintf("%d", svc.Port)
-		} else if svc.Build != "" {
-			if p, err := d.detectPort(ctx, image); err == nil {
-				port = p
-			}
+		info, err := d.inspectDockerImage(ctx, image)
+		if err != nil {
+			return fmt.Errorf("inspect service %s: %w", name, err)
 		}
-
-		if err := d.runComposeService(ctx, ref, spec, slug, name, image, port, host, exposed); err != nil {
+		if err := validatePreviewImageLabels(info); err != nil {
+			return fmt.Errorf("service %s: %w", name, err)
+		}
+		alias := ""
+		if name == exposed {
+			alias = relayAlias
+			relayPort = dockerPreviewPort(svc, info)
+		}
+		if err := d.runComposeService(ctx, ref, svc, slug, name, info.ID, alias); err != nil {
 			return fmt.Errorf("run %s: %w", name, err)
 		}
 
@@ -234,39 +258,25 @@ func (d *Deployer) deployCompose(ctx context.Context, ref PreviewRef, spec *Comp
 			}
 		}
 	}
+	if exposed != "" {
+		return d.runComposeRelay(ctx, ref, slug, host, relayAlias, relayPort)
+	}
 	return nil
 }
 
 // runComposeService creates + starts one container in the stack.
-func (d *Deployer) runComposeService(ctx context.Context, ref PreviewRef, spec *ComposeSpec, slug, service, image, port, host, exposed string) error {
-	svc := spec.Services[service]
+func (d *Deployer) runComposeService(ctx context.Context, ref PreviewRef, svc *ComposeService, slug, service, image, alias string) error {
 	cname := composeContainerName(slug, ref.PR, service)
-
-	labels := map[string]string{
-		"hatch.managed": "true",
-		"hatch.pr":      fmt.Sprintf("%d", ref.PR),
-		"hatch.slug":    slug,
-		"hatch.repo":    strings.ToLower(ref.Repo),
-		"hatch.service": service,
+	labels := dockerStackLabels(ref, slug)
+	labels["hatch.service"] = service
+	labels["hatch.exposed"] = strconv.FormatBool(alias != "")
+	labels["hatch.relay"] = "false"
+	labels["traefik.enable"] = "false"
+	aliases := []string{service}
+	if alias != "" {
+		aliases = append(aliases, alias)
 	}
-
-	// Docker refuses to create a container with >1 network endpoint. We attach
-	// only the per-PR network at creation time; the public traefik network
-	// (d.network) is connected after creation via /networks/{id}/connect.
-	endpoints := map[string]composeEndpoint{
-		networkName(slug, ref.PR): {Aliases: []string{service}},
-	}
-
-	if service == exposed {
-		routerID := fmt.Sprintf("hatch-v2-pr-%s-%d", slug, ref.PR)
-		labels["traefik.enable"] = "true"
-		labels["traefik.docker.network"] = d.network
-		labels[fmt.Sprintf("traefik.http.routers.%s.rule", routerID)] = fmt.Sprintf("Host(`%s`)", host)
-		labels[fmt.Sprintf("traefik.http.routers.%s.entrypoints", routerID)] = "websecure"
-		labels[fmt.Sprintf("traefik.http.routers.%s.tls", routerID)] = "true"
-		labels[fmt.Sprintf("traefik.http.routers.%s.tls.certresolver", routerID)] = "letsencrypt"
-		labels[fmt.Sprintf("traefik.http.services.%s.loadbalancer.server.port", routerID)] = port
-	}
+	privateNetwork := networkName(slug, ref.PR)
 
 	env := make([]string, 0, len(svc.Env))
 	keys := make([]string, 0, len(svc.Env))
@@ -285,11 +295,12 @@ func (d *Deployer) runComposeService(ctx context.Context, ref PreviewRef, spec *
 		Labels: labels,
 		HostConfig: composeHostConfig{
 			RestartPolicy: restartPolicy{Name: "unless-stopped"},
+			NetworkMode:   privateNetwork,
 			Memory:        memBytes,
 			NanoCPUs:      nanoCPUs,
 		},
 		Networking: composeNetworking{
-			EndpointsConfig: endpoints,
+			EndpointsConfig: map[string]composeEndpoint{privateNetwork: {Aliases: aliases}},
 		},
 	}
 
@@ -310,48 +321,60 @@ func (d *Deployer) runComposeService(ctx context.Context, ref PreviewRef, spec *
 		}
 	}
 
-	buf, err := json.Marshal(body)
+	id, err := d.createComposeContainer(ctx, cname, body)
 	if err != nil {
 		return err
 	}
+	return d.startComposeContainer(ctx, cname, id)
+}
+
+func dockerStackLabels(ref PreviewRef, slug string) map[string]string {
+	return map[string]string{
+		"hatch.managed": "true",
+		"hatch.pr":      strconv.Itoa(ref.PR),
+		"hatch.slug":    slug,
+		"hatch.repo":    strings.ToLower(ref.Repo),
+	}
+}
+
+func (d *Deployer) createComposeContainer(ctx context.Context, name string, body composeCreateBody) (string, error) {
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return "", err
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		d.dockerURL("/containers/create?name="+url.QueryEscape(cname)),
+		d.dockerURL("/containers/create?name="+url.QueryEscape(name)),
 		bytes.NewReader(buf))
 	if err != nil {
-		return err
+		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := d.http.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("create %s http %d: %s", cname, resp.StatusCode, truncate(string(respBody), 300))
+		return "", fmt.Errorf("create %s http %d: %s", name, resp.StatusCode, truncate(string(respBody), 300))
 	}
 
 	var created struct {
 		ID string `json:"Id"`
 	}
 	if err := json.Unmarshal(respBody, &created); err != nil {
-		return err
+		return "", err
 	}
 	if created.ID == "" {
-		return errors.New("empty container id")
+		return "", errors.New("empty container id")
 	}
+	return created.ID, nil
+}
 
-	// Exposed service needs to join the public traefik network too. Connect
-	// it after create (Docker rejects multi-endpoint create payloads).
-	if service == exposed {
-		if err := d.connectNetwork(ctx, d.network, created.ID); err != nil {
-			return fmt.Errorf("connect %s to %s: %w", cname, d.network, err)
-		}
-	}
-
+func (d *Deployer) startComposeContainer(ctx context.Context, name, id string) error {
 	startReq, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		d.dockerURL("/containers/"+created.ID+"/start"), nil)
+		d.dockerURL("/containers/"+url.PathEscape(id)+"/start"), nil)
 	if err != nil {
 		return err
 	}
@@ -362,7 +385,7 @@ func (d *Deployer) runComposeService(ctx context.Context, ref PreviewRef, spec *
 	defer startResp.Body.Close()
 	if startResp.StatusCode >= 400 {
 		b, _ := io.ReadAll(startResp.Body)
-		return fmt.Errorf("start %s http %d: %s", cname, startResp.StatusCode, truncate(string(b), 300))
+		return fmt.Errorf("start %s http %d: %s", name, startResp.StatusCode, truncate(string(b), 300))
 	}
 	return nil
 }
@@ -464,8 +487,7 @@ func (d *Deployer) removePreviewNetwork(ctx context.Context, repo string, pr int
 	return fmt.Errorf("network remove http %d: %s", resp.StatusCode, truncate(string(b), 200))
 }
 
-// connectNetwork attaches an existing container to an existing network.
-// Docker returns 403 if already connected, which we treat as success.
+// connectNetwork attaches the trusted ingress relay to the routing network.
 func (d *Deployer) connectNetwork(ctx context.Context, network, containerID string) error {
 	payload := map[string]any{"Container": containerID}
 	buf, _ := json.Marshal(payload)
@@ -481,7 +503,7 @@ func (d *Deployer) connectNetwork(ctx context.Context, network, containerID stri
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode < 400 {
+	if resp.StatusCode < 400 {
 		return nil
 	}
 	b, _ := io.ReadAll(resp.Body)
@@ -524,6 +546,9 @@ func (d *Deployer) waitHealthy(ctx context.Context, cname string, hasHealthcheck
 		if err != nil {
 			return err
 		}
+		if status == "exited" || status == "dead" {
+			return fmt.Errorf("%s exited before becoming ready", cname)
+		}
 		if hasHealthcheck {
 			switch health {
 			case "healthy":
@@ -540,9 +565,6 @@ func (d *Deployer) waitHealthy(ctx context.Context, cname string, hasHealthcheck
 				case <-time.After(2 * time.Second):
 				}
 				return nil
-			}
-			if status == "exited" || status == "dead" {
-				return fmt.Errorf("%s exited before becoming ready", cname)
 			}
 		}
 		select {
@@ -762,6 +784,49 @@ func (d *Deployer) destroyStack(ctx context.Context, repo string, pr int) error 
 		}
 	}
 	return errors.Join(cleanupErr, d.removePreviewNetwork(ctx, repo, pr))
+}
+
+// stopFailedStack takes down ingress and stops application tasks. Keep the
+// stopped application containers until normal cleanup so logs remain available.
+func (d *Deployer) stopFailedStack(ctx context.Context, repo string, pr int) error {
+	containers, err := d.listStackContainers(ctx, repo, pr)
+	if err != nil {
+		return err
+	}
+	var cleanupErr error
+	for _, c := range containers {
+		if c.Labels["hatch.relay"] == "true" {
+			cleanupErr = errors.Join(cleanupErr, d.remove(ctx, c.ID))
+		}
+	}
+	keepNetwork := false
+	for _, c := range containers {
+		if c.Labels["hatch.relay"] != "true" {
+			keepNetwork = true
+			cleanupErr = errors.Join(cleanupErr, d.stopComposeContainer(ctx, c.ID))
+		}
+	}
+	if !keepNetwork {
+		cleanupErr = errors.Join(cleanupErr, d.removePreviewNetwork(ctx, repo, pr))
+	}
+	return cleanupErr
+}
+
+func (d *Deployer) stopComposeContainer(ctx context.Context, id string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		d.dockerURL("/containers/"+url.PathEscape(id)+"/stop?t=0"), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := d.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 && resp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("stop failed preview container HTTP %d", resp.StatusCode)
+	}
+	return nil
 }
 
 type dockerContainer struct {

@@ -19,6 +19,7 @@ services:
 
   api:
     build: ./core/api
+    image: ${HATCH_DOCKER_RELAY_IMAGE:-hatch-api:local}
     restart: unless-stopped
     depends_on:
       hatch-postgres:
@@ -33,6 +34,7 @@ services:
       GITHUB_APP_ID: ${GITHUB_APP_ID}
       GITHUB_APP_PRIVATE_KEY_PATH: /app/secrets/github-app.pem
       HATCH_NETWORK: dokploy-network
+      HATCH_DOCKER_RELAY_IMAGE: ${HATCH_DOCKER_RELAY_IMAGE:-hatch-api:local}
       HATCH_DOMAIN: ${HATCH_DOMAIN}
       HATCH_ALLOWED_OWNERS: ${HATCH_ALLOWED_OWNERS}
       PREVIEW_TTL_HOURS: ${PREVIEW_TTL_HOURS:-168}

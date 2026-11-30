@@ -165,6 +165,43 @@ jobs:
         run: |
           docker run --rm --entrypoint /usr/bin/buildctl hatch-api:test --version
           echo "verified=true" >> "$GITHUB_OUTPUT"
+      - name: Verify Docker preview relay connectivity
+        if: matrix.workload == 'api'
+        run: |
+          cleanup() {
+            docker rm -f hatch-relay-smoke hatch-upstream-smoke >/dev/null 2>&1 || true
+            docker network rm hatch-relay-private hatch-relay-routing >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          nginx_image=nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
+          docker network create hatch-relay-private
+          docker network create hatch-relay-routing
+          docker run -d --name hatch-upstream-smoke --network hatch-relay-private \
+            --network-alias hatch-upstream-smoke "$nginx_image"
+          docker create --name hatch-relay-smoke --network hatch-relay-private \
+            --user 65534:65534 --read-only --pids-limit 64 --cap-drop ALL \
+            --security-opt no-new-privileges=true --sysctl net.ipv4.ip_forward=0 \
+            --sysctl net.ipv6.conf.all.forwarding=0 \
+            hatch-api:test preview-relay hatch-upstream-smoke 80
+          docker network connect hatch-relay-routing hatch-relay-smoke
+          docker start hatch-relay-smoke
+          docker inspect --format '{{json .NetworkSettings.Networks}}' hatch-upstream-smoke \
+            | jq -e 'keys == ["hatch-relay-private"]'
+          docker inspect --format '{{json .NetworkSettings.Networks}}' hatch-relay-smoke \
+            | jq -e 'keys == ["hatch-relay-private", "hatch-relay-routing"]'
+          if ! docker run --rm --network hatch-relay-routing --entrypoint /bin/sh "$nginx_image" -ec '
+            for _ in $(seq 1 10); do
+              if wget -qO- -T 2 http://hatch-relay-smoke:8080/ | grep -F "Welcome to nginx!"; then
+                exit 0
+              fi
+              sleep 1
+            done
+            exit 1
+          '; then
+            docker logs hatch-relay-smoke
+            exit 1
+          fi
+          docker exec hatch-relay-smoke /app/api preview-relay-health hatch-upstream-smoke 80
       - name: Verify the dashboard uses the configured API
         id: landing-smoke
         if: matrix.workload == 'landing'

@@ -54,6 +54,7 @@ type Deployer struct {
 	domain      string
 	notifier    StatusNotifier
 	dockerBase  string // e.g. "http://docker"; tests override this.
+	relayImage  string // immutable Docker image ID for the trusted preview relay.
 	app         *AppClient
 	kube        *kubeRuntime
 	kubeBuilder *kubeBuilder
@@ -661,35 +662,36 @@ type restartPolicy struct {
 	Name string `json:"Name"`
 }
 
-func (d *Deployer) detectPort(ctx context.Context, tag string) (string, error) {
+type dockerImageInfo struct {
+	ID     string `json:"Id"`
+	Config struct {
+		ExposedPorts map[string]struct{} `json:"ExposedPorts"`
+		Labels       map[string]string   `json:"Labels"`
+	} `json:"Config"`
+}
+
+func (d *Deployer) inspectDockerImage(ctx context.Context, ref string) (*dockerImageInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET",
-		d.dockerURL("/images/"+url.PathEscape(tag)+"/json"), nil)
+		d.dockerURL("/images/"+url.PathEscape(ref)+"/json"), nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	resp, err := d.http.Do(req)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return "", fmt.Errorf("inspect %d", resp.StatusCode)
+		return nil, fmt.Errorf("inspect image HTTP %d", resp.StatusCode)
 	}
-	var info struct {
-		Config struct {
-			ExposedPorts map[string]struct{} `json:"ExposedPorts"`
-		} `json:"Config"`
-	}
+	var info dockerImageInfo
 	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
-		return "", err
+		return nil, err
 	}
-	for p := range info.Config.ExposedPorts {
-		if i := strings.IndexByte(p, '/'); i > 0 {
-			return p[:i], nil
-		}
-		return p, nil
+	if !buildDigestPattern.MatchString(info.ID) {
+		return nil, errors.New("Docker did not return an immutable image ID")
 	}
-	return "", errors.New("no exposed port")
+	return &info, nil
 }
 
 func (d *Deployer) remove(ctx context.Context, name string) error {

@@ -71,6 +71,18 @@ type subscribeReq struct {
 }
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "preview-relay":
+			log.Fatal(serveDockerPreviewRelay(os.Args[2:]))
+		case "preview-relay-health":
+			if err := checkDockerPreviewRelay(os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
+	}
+
 	monitor, err := newErrorMonitor(os.Getenv("SENTRY_DSN"), getenv("SENTRY_ENVIRONMENT", "production"), os.Getenv("SENTRY_RELEASE"))
 	if err != nil {
 		log.Print("error monitoring disabled: invalid Sentry configuration")
@@ -135,6 +147,13 @@ func main() {
 	}
 	switch runtime := getenv("HATCH_RUNTIME", "docker"); runtime {
 	case "docker":
+		inspectCtx, cancel := context.WithTimeout(rootCtx, 5*time.Second)
+		info, err := deployer.inspectDockerImage(inspectCtx, getenv("HATCH_DOCKER_RELAY_IMAGE", "hatch-api:local"))
+		cancel()
+		if err != nil {
+			log.Fatalf("HATCH_DOCKER_RELAY_IMAGE must be a locally available Hatch API image: %v", err)
+		}
+		deployer.relayImage = info.ID
 	case "kubernetes":
 		deployer.kube, err = newKubeRuntime()
 		if err != nil {
