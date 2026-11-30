@@ -130,50 +130,92 @@ func (c *AppClient) installationToken(ctx context.Context, installationID int64)
 	}
 	c.mu.Unlock()
 
-	jwtTok, err := c.appJWT()
+	issued, err := c.issueInstallationToken(ctx, installationID, "")
 	if err != nil {
 		return "", err
 	}
+	c.mu.Lock()
+	c.tokens[installationID] = issued
+	c.mu.Unlock()
+	return issued.token, nil
+}
+
+func (c *AppClient) repositoryReadToken(ctx context.Context, installationID int64, fullName string) (string, error) {
+	if _, _, ok := splitRepo(fullName); !ok {
+		return "", errors.New("invalid repository")
+	}
+	issued, err := c.issueInstallationToken(ctx, installationID, fullName)
+	return issued.token, err
+}
+
+func (c *AppClient) issueInstallationToken(ctx context.Context, installationID int64, fullName string) (cachedToken, error) {
+	var payload io.Reader
+	if fullName != "" {
+		_, repo, _ := splitRepo(fullName)
+		b, err := json.Marshal(struct {
+			Repositories []string          `json:"repositories"`
+			Permissions  map[string]string `json:"permissions"`
+		}{[]string{repo}, map[string]string{"contents": "read"}})
+		if err != nil {
+			return cachedToken{}, err
+		}
+		payload = bytes.NewReader(b)
+	}
+	jwtTok, err := c.appJWT()
+	if err != nil {
+		return cachedToken{}, err
+	}
 
 	endpoint := fmt.Sprintf("%s/app/installations/%d/access_tokens", c.baseURL, installationID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, payload)
 	if err != nil {
-		return "", fmt.Errorf("installation token req: %w", err)
+		return cachedToken{}, fmt.Errorf("installation token req: %w", err)
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer "+jwtTok)
 	c.setCommonHeaders(req)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("installation token do: %w", err)
+		return cachedToken{}, fmt.Errorf("installation token do: %w", err)
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxGitHubResponseSz))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("installation token http %d: %s", resp.StatusCode, truncate(string(body), 300))
+		return cachedToken{}, fmt.Errorf("installation token HTTP %d", resp.StatusCode)
 	}
-
 	var out struct {
-		Token     string    `json:"token"`
-		ExpiresAt time.Time `json:"expires_at"`
+		Token        string    `json:"token"`
+		ExpiresAt    time.Time `json:"expires_at"`
+		Repositories []struct {
+			FullName string `json:"full_name"`
+		} `json:"repositories"`
+		Permissions map[string]string `json:"permissions"`
 	}
-	if err := json.Unmarshal(body, &out); err != nil {
-		return "", fmt.Errorf("installation token decode: %w", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxGitHubResponseSz)).Decode(&out); err != nil {
+		return cachedToken{}, fmt.Errorf("installation token decode: %w", err)
 	}
 	if out.Token == "" {
-		return "", errors.New("installation token: empty token")
+		return cachedToken{}, errors.New("installation token: empty token")
+	}
+	if fullName != "" {
+		if len(out.Repositories) != 1 || !strings.EqualFold(out.Repositories[0].FullName, fullName) ||
+			out.Permissions["contents"] != "read" {
+			return cachedToken{}, errors.New("installation token: unexpected repository or contents permission")
+		}
+		for name, level := range out.Permissions {
+			if (name != "contents" && name != "metadata") || level != "read" {
+				return cachedToken{}, errors.New("installation token: unexpected permission")
+			}
+		}
 	}
 	exp := out.ExpiresAt.Add(-tokenSafetyMargin)
 	if out.ExpiresAt.IsZero() {
 		exp = time.Now().Add(50 * time.Minute)
 	}
-
-	c.mu.Lock()
-	c.tokens[installationID] = cachedToken{token: out.Token, expiresAt: exp}
-	c.mu.Unlock()
-
-	return out.Token, nil
+	return cachedToken{token: out.Token, expiresAt: exp}, nil
 }
 
 func (c *AppClient) setCommonHeaders(req *http.Request) {

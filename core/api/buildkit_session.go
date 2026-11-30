@@ -37,6 +37,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -230,19 +231,15 @@ func runBuildSession(ctx context.Context, sess *session.Session, socketPath stri
 	return stop, nil
 }
 
-// loadBuildSecretsForRepo returns the build secrets that should be exposed
-// via --mount=type=secret. Source: HATCH_BUILD_SECRETS, a comma-separated
-// list of "id=ENV_VAR" pairs. Empty / unset means "no build secrets".
-//
-// Example:
-//
-//	HATCH_BUILD_SECRETS=npm_token=NPM_TOKEN,sentry=SENTRY_AUTH_TOKEN
-//
-// We deliberately keep build secrets out of the per-repo secret store: the
-// per-repo store injects values as plain env vars at runtime, which would
-// leak into the runtime container. Build secrets must be runtime-invisible.
-func loadBuildSecretsForRepo() []buildSecret {
-	raw := strings.TrimSpace(os.Getenv("HATCH_BUILD_SECRETS"))
+// loadBuildSecretsForRepo exposes only secrets explicitly assigned to repo.
+// HATCH_BUILD_SECRETS_BY_REPO maps lower-case owner/repository names to
+// comma-separated id=ENV_VAR bindings, separate from runtime secrets.
+func loadBuildSecretsForRepo(repo string) []buildSecret {
+	var byRepo map[string]string
+	if err := json.Unmarshal([]byte(os.Getenv("HATCH_BUILD_SECRETS_BY_REPO")), &byRepo); err != nil {
+		return nil
+	}
+	raw := strings.TrimSpace(byRepo[strings.ToLower(repo)])
 	if raw == "" {
 		return nil
 	}

@@ -26,6 +26,13 @@ append `X-Forwarded-For`. Leave preview networks out of this list. If you
 leave the setting empty, visitors through the same proxy share its rate
 limit.
 
+When using BuildKit build secrets on Docker, set
+`HATCH_BUILD_SECRETS_BY_REPO` to a JSON object keyed by lowercase
+repository name. For example, `{"owner/repo":"npm_token=NPM_TOKEN"}`
+allows only that repository to use the secret from the API's `NPM_TOKEN`
+environment variable. Replace the former unscoped `HATCH_BUILD_SECRETS`
+setting with this mapping.
+
 Access to `/var/run/docker.sock` lets the API administer the Docker host.
 The [socket hardening guide](../security/README.md) documents the Compose
 override, API proxy and container creation filter.

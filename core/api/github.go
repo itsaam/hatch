@@ -119,13 +119,33 @@ func (n *prNotifier) OnHibernated(ctx context.Context, ref PreviewRef, days int)
 
 func githubWebhookHandler(pool *pgxpool.Pool, secret []byte, deployer *Deployer, app *AppClient, allowedOwners map[string]bool, botHandle string, ownerCommandOnly bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(maxRequestBody(w, r.Body, maxWebhookBody))
-		if err != nil {
+		signature := parseWebhookSignature(r.Header.Get(signatureHeader))
+		if len(secret) == 0 || signature == nil {
+			if r.ProtoMajor == 1 {
+				w.Header().Set("Connection", "close")
+			}
+			http.Error(w, "invalid signature", http.StatusUnauthorized)
+			return
+		}
+		if r.ContentLength > maxWebhookBody {
+			if r.ProtoMajor == 1 {
+				w.Header().Set("Connection", "close")
+			}
 			http.Error(w, "body too large", http.StatusRequestEntityTooLarge)
 			return
 		}
+		body, err := io.ReadAll(maxRequestBody(w, r.Body, maxWebhookBody))
+		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				http.Error(w, "body too large", http.StatusRequestEntityTooLarge)
+			} else {
+				http.Error(w, "could not read webhook", http.StatusBadRequest)
+			}
+			return
+		}
 
-		if !verifySignature(secret, r.Header.Get(signatureHeader), body) {
+		if !verifySignature(secret, signature, body) {
 			http.Error(w, "invalid signature", http.StatusUnauthorized)
 			return
 		}
@@ -457,16 +477,20 @@ func parseAllowedOwners(csv string) map[string]bool {
 	return out
 }
 
-func verifySignature(secret []byte, header string, body []byte) bool {
-	if len(secret) == 0 {
-		return false
+func parseWebhookSignature(header string) []byte {
+	digest, ok := strings.CutPrefix(header, "sha256=")
+	if !ok || len(digest) != 2*sha256.Size {
+		return nil
 	}
-	const prefix = "sha256="
-	if !strings.HasPrefix(header, prefix) {
-		return false
-	}
-	got, err := hex.DecodeString(header[len(prefix):])
+	raw, err := hex.DecodeString(digest)
 	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+func verifySignature(secret []byte, got []byte, body []byte) bool {
+	if len(secret) == 0 {
 		return false
 	}
 	mac := hmac.New(sha256.New, secret)

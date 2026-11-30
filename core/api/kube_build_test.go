@@ -79,3 +79,19 @@ func TestKubePreviewHostIsBoundedAndSeparatesSlugs(t *testing.T) {
 		t.Fatalf("unexpected hosts %s and %s", first, second)
 	}
 }
+
+func TestKubeBuildUsesBoundCacheNamespace(t *testing.T) {
+	if buildCacheNamespace("owner/one") == buildCacheNamespace("owner/two") ||
+		buildCacheNamespace("Owner/One") != buildCacheNamespace("owner/one") {
+		t.Fatal("build cache namespaces must follow canonical repository identity")
+	}
+	if port, err := kubeDockerfilePort(strings.NewReader("FROM scratch\nEXPOSE 8080\n")); err != nil || port != 8080 {
+		t.Fatalf("port=%d err=%v, want 8080 from the built-in frontend", port, err)
+	}
+	if _, err := kubeDockerfilePort(strings.NewReader("# syntax=docker/dockerfile:1\nFROM scratch\n")); err != nil {
+		t.Fatalf("official stable frontend: %v", err)
+	}
+	if _, err := kubeDockerfilePort(strings.NewReader("# syntax=docker/dockerfile:1-labs\nFROM scratch\n")); err == nil {
+		t.Fatal("unexpected external frontend was accepted")
+	}
+}
