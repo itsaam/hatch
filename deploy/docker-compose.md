@@ -40,3 +40,16 @@ override, API proxy and container creation filter.
 Once the configuration is ready, run `docker compose up -d`. Check
 `/readyz`, request a preview with `@hatchpr preview`, and close the test PR to
 verify cleanup.
+
+## Upgrade existing Docker previews
+
+New Docker previews get hostnames beginning with `pv-`. Each hostname and
+Docker resource name includes a hash of the full repository name. Existing
+previews with repository and PR labels remain accessible at their current URLs
+until they are closed or rebuilt. Rebuild them once after upgrading to move
+them to the new names.
+
+Hatch requires repository and PR ownership labels for log access and container
+cleanup. Check older containers without those labels, legacy `hatch-net-`
+networks, and legacy `hatch-pr-` or `hatch-preview-` image tags in Docker. Remove
+them after confirming they are unused.
