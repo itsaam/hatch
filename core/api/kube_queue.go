@@ -338,7 +338,7 @@ func (d *Deployer) ownerPreviewJobApproval(ctx context.Context, job kubeOperatio
 	err := d.pool.QueryRow(ctx, `SELECT s.owner_approved_at, s.head_sha FROM kube_operations op
 		JOIN kube_pull_request_events s USING (repo_full_name, pr_number)
 		WHERE op.id=$1 AND s.owner_approved_at IS NOT NULL
-		AND CASE WHEN op.owner_selection_id=op.id THEN op.owner_selection_sha ELSE s.head_sha END=$2
+		AND op.owner_verified_id=op.id AND op.owner_selection_id=op.id AND op.owner_selection_sha=$2
 		AND (s.last_closed_at IS NULL OR s.last_closed_at < s.owner_approved_at)
 		AND NOT EXISTS (
 			SELECT 1 FROM kube_github_deliveries delivery

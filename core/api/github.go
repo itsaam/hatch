@@ -214,6 +214,14 @@ func githubWebhookHandler(pool *pgxpool.Pool, secret []byte, deployer *Deployer,
 		switch ev.Action {
 		case "opened", "reopened", "synchronize":
 			if ownerCommandOnly {
+				if ref.PR > 0 && ref.InstallationID > 0 && ref.Branch != "" &&
+					buildCommitPattern.MatchString(ref.SHA) && !ev.PullRequest.UpdatedAt.IsZero() {
+					if err := recordOwnerPreviewHead(ctx, pool, ref, ev.PullRequest.UpdatedAt, ev.Action != "synchronize", nil); err != nil {
+						log.Printf("observe owner preview head %s#%d: %v", ref.Repo, ref.PR, err)
+						http.Error(w, "could not record preview head", http.StatusServiceUnavailable)
+						return
+					}
+				}
 				writeOK(w)
 				return
 			}

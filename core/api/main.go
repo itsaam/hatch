@@ -61,6 +61,9 @@ var migrationKubeOwnerPreviewOrder string
 //go:embed migrations/013_kube_owner_preview_commit.sql
 var migrationKubeOwnerPreviewCommit string
 
+//go:embed migrations/014_owner_preview_head.sql
+var migrationOwnerPreviewHead string
+
 const maxEmailLen = 254
 
 type subscribeReq struct {
@@ -120,7 +123,7 @@ func main() {
 	if err := waitDB(ctx, pool); err != nil {
 		log.Fatalf("db ping: %v", err)
 	}
-	for _, m := range []string{migrationSubscribers, migrationPreviews, migrationPreviewsComment, migrationPreviewExpired, migrationRepoSecrets, migrationBuildLogs, migrationKubeOperations, migrationKubeOperationOrder, migrationKubePRSnapshot, migrationKubeGitHubDeliveries, migrationKubeGitHubDeliveryTime, migrationKubeOwnerPreviewOrder, migrationKubeOwnerPreviewCommit} {
+	for _, m := range []string{migrationSubscribers, migrationPreviews, migrationPreviewsComment, migrationPreviewExpired, migrationRepoSecrets, migrationBuildLogs, migrationKubeOperations, migrationKubeOperationOrder, migrationKubePRSnapshot, migrationKubeGitHubDeliveries, migrationKubeGitHubDeliveryTime, migrationKubeOwnerPreviewOrder, migrationKubeOwnerPreviewCommit, migrationOwnerPreviewHead} {
 		if _, err := pool.Exec(ctx, m); err != nil {
 			log.Fatalf("migration: %v", err)
 		}

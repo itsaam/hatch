@@ -472,8 +472,8 @@ func (c *AppClient) ownerPreviewPullState(ctx context.Context, ref PreviewRef, a
 		repository(owner: $owner, name: $repo) {
 			pullRequest(number: $number) {
 				state headRefName headRefOid headRepository { nameWithOwner }
-				timelineItems(last: 1, itemTypes: [CLOSED_EVENT, REOPENED_EVENT]) {
-					nodes { ... on ClosedEvent { createdAt } ... on ReopenedEvent { createdAt } }
+				timelineItems(last: 1, itemTypes: [CLOSED_EVENT, REOPENED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT]) {
+					nodes { ... on ClosedEvent { createdAt } ... on ReopenedEvent { createdAt } ... on HeadRefForcePushedEvent { createdAt } }
 				}
 			}
 		}

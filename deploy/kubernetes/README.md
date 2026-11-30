@@ -88,7 +88,11 @@ Only the GitHub repository owner can run preview commands. Comment
 `@hatchpr preview` to build the current PR head, or
 `@hatchpr preview <full-commit-sha>` to select an earlier commit from the PR.
 Hatch pins the selected commit and checks the PR head again before building and
-publishing. Closing the PR removes its preview. Reopening requires a new command.
+publishing. For a command without a SHA, Hatch needs to have observed the
+current head before the comment. If the head changed or was still unknown,
+review the latest commit and post `@hatchpr preview` again. Pending owner builds
+queued before this verification was introduced need a fresh command after
+upgrading. Closing the PR removes its preview. Reopening requires a new command.
 
 Sunny uses `hatchpr.dev` and `api.hatchpr.dev` with the
 `traefik-kubernetes` ingress class. It expects HTTPS at Cloudflare and
