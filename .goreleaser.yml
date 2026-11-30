@@ -42,6 +42,8 @@ archives:
         dst: README.md
       - src: LICENSE
         dst: LICENSE
+      - src: NOTICE
+        dst: NOTICE
 
 checksum:
   name_template: "checksums.txt"

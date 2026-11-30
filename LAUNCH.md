@@ -24,7 +24,7 @@ or a worker. A `.hatch.yml` in the repository declares the stack. Comment
 `@hatchpr preview` on a PR to start it, and Hatch posts the preview link.
 Closing the PR removes its resources.
 
-Hatch is open source under the AGPL-3.0 license. The repo has deployment guides
+Hatch's source is available for noncommercial use under [PolyForm Noncommercial](LICENSE). The repo has deployment guides
 for [Docker Compose](deploy/docker-compose.md) and
 [Kubernetes with Argo CD](deploy/kubernetes/README.md).
 

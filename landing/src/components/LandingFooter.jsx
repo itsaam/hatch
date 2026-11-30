@@ -6,7 +6,7 @@ export default function LandingFooter({ source }) {
       <div className="footer-main">
         <div className="footer-intro">
           <a className="wordmark" href="/" aria-label="Hatch home">Hatch</a>
-          <p>Open-source, self-hosted previews for GitHub pull requests.</p>
+          <p>Self-hosted previews for GitHub pull requests.</p>
           <EmailCapture />
         </div>
         <nav className="footer-nav" aria-label="Footer navigation">
@@ -32,7 +32,7 @@ export default function LandingFooter({ source }) {
               <li><a href={source}>GitHub</a></li>
               <li><a href={source + '/releases'}>Releases</a></li>
               <li><a href={source + '/issues'}>Report an issue</a></li>
-              <li><a href={source + '/blob/main/LICENSE'}>AGPL-3.0 license</a></li>
+              <li><a href={source + '#license'}>License</a></li>
             </ul>
           </div>
         </nav>

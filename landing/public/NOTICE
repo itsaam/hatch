@@ -1,0 +1,6 @@
+Required Notice: Copyright (c) 2026 Samy Abdelmalek (https://github.com/itsaam/hatch)
+
+The repository's LICENSE applies to the original Hatch software and documentation.
+The npm installer under cli/npm is separately licensed under MIT.
+Third-party material, including the footer illustration at
+landing/public/footer-architecture.png, is outside the project's software license.
