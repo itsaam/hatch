@@ -69,7 +69,7 @@ function Hero() {
     <section className="landing-hero" aria-labelledby="headline">
       <div className="hero-content">
         <a className="release-link" href={source + '/releases/tag/v0.2.1'}>
-          <img src="/favicon.svg" alt="" width="34" height="34" /><span>Hatch CLI v0.2.1</span>
+          <img src="/favicon.svg?v=792c9656" alt="" width="34" height="34" /><span>Hatch CLI v0.2.1</span>
         </a>
         <h1 id="headline">Preview the <em>full stack</em><br />on a pull request</h1>
         <p>Hatch turns GitHub pull requests into shareable previews with their own app, database and services.</p>
