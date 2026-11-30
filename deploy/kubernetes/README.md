@@ -23,6 +23,11 @@ BuildKit separately for concurrent builds.
    Set `HATCH_TRUSTED_PROXY_CIDRS` to the comma-separated networks of trusted
    proxies that sanitize or append `X-Forwarded-For`. Without it the API limits
    requests by the immediate connection address, which can be shared behind an ingress.
+   To reserve the webhook reader capacity for GitHub, set `HATCH_GITHUB_WEBHOOK_CIDRS`
+   to the comma-separated `hooks` ranges from [GitHub's Meta API](https://api.github.com/meta).
+   Verify the original GitHub client IP through the trusted proxy chain before
+   enabling the filter and keep its ranges current. Check for failed deliveries
+   in the GitHub App settings and redeliver requests that received HTTP 503.
 2. Use a cluster with Pod Security Admission, a NetworkPolicy-capable CNI, an
    ingress controller and a default dynamic StorageClass. To select a different
    StorageClass or size, patch the PostgreSQL claim template before the first
