@@ -132,6 +132,19 @@ jobs:
           push: false
           load: true
           tags: hatch-${{ matrix.workload }}:test
+      - name: Verify the license and notice in the image
+        env:
+          WORKLOAD: ${{ matrix.workload }}
+        run: |
+          case "$WORKLOAD" in
+            api) license_dir=/usr/share/doc/hatch ;;
+            landing) license_dir=/usr/share/nginx/html ;;
+          esac
+          container=$(docker create "hatch-${WORKLOAD}:test")
+          trap 'docker rm "$container" >/dev/null' EXIT
+          for file in LICENSE NOTICE; do
+            docker cp "$container:$license_dir/$file" - | tar -xO | cmp "$file" -
+          done
       - name: Report image vulnerabilities with Trivy
         env:
           WORKLOAD: ${{ matrix.workload }}

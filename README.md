@@ -37,7 +37,7 @@ The [Node and PostgreSQL demo](https://github.com/itsaam/hatch-demo-node) shows 
 
 ## License
 
-Hatch's source is available under the [PolyForm Noncommercial License 1.0.0](LICENSE). Personal projects and other noncommercial use are free under that license. Commercial use, including self-hosting Hatch for business operations, requires a separate commercial license. Contact [the maintainer](https://github.com/itsaam) to arrange one.
+Hatch's source is available under the [PolyForm Noncommercial License 1.0.0](LICENSE). Personal projects and other noncommercial use are free under that license. Use outside the purposes permitted by PolyForm, such as ordinary business use, requires a separate commercial license. Contact [the maintainer](https://github.com/itsaam) to arrange one.
 
 See [NOTICE](NOTICE) for separately licensed and third-party material. Versions already released remain available under their original licenses.
 

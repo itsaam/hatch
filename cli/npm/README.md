@@ -51,4 +51,4 @@ No runtime dependencies.
 
 ## License
 
-MIT — see [LICENSE](./LICENSE).
+The npm installer is MIT-licensed. See [LICENSE](./LICENSE). The Hatch binary is governed by the terms included in its [release archive](https://github.com/itsaam/hatch/releases).
