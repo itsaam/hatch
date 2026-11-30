@@ -31,6 +31,7 @@ type kubeRuntime struct {
 	ingressClass    string
 	tlsSecret       string
 	imagePullSecret string
+	approvedImages  map[string]string
 
 	// Serialize changes to the same preview. Different PRs claim slots independently.
 	locksMu sync.Mutex
@@ -222,7 +223,7 @@ func (k *kubeRuntime) deploy(ctx context.Context, ref PreviewRef, spec *ComposeS
 	if len(previous) == 0 && len(empty) == 0 {
 		return errKubeSlotsFull
 	}
-	plans, err := planKubeServices(ctx, spec, host, build)
+	plans, err := k.planServices(ctx, spec, host, build)
 	if err != nil {
 		return err
 	}

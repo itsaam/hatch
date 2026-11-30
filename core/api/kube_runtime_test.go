@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -40,6 +41,10 @@ func newKubeTestRuntime(t *testing.T) (*kubeRuntime, *kubeTestAPI) {
 	}
 	return &kubeRuntime{
 		namespaces: []string{"slot-a"}, ingressClass: "traefik", tlsSecret: "wildcard-tls", imagePullSecret: "pull-auth",
+		approvedImages: map[string]string{
+			"postgres:16-alpine": kubeDefaultPostgresImage,
+			"alpine:3.22":        "registry.test/library/alpine@sha256:" + strings.Repeat("a", 64),
+		},
 		client: &kubeClient{
 			baseURL: "https://cluster.test", tokenPath: tokenPath,
 			http: &http.Client{Transport: kubeTestTransport(api.serve)},
@@ -230,6 +235,9 @@ seed:
 		container := pod["containers"].([]any)[0].(map[string]any)
 		_, hasProbe := container["readinessProbe"]
 		_, hasStartup := container["startupProbe"]
+		if name == "db" && container["image"] != kubeDefaultPostgresImage {
+			t.Errorf("expected approved PostgreSQL digest, got %v", container["image"])
+		}
 		if hasProbe != (name != "worker") || hasStartup != (name == "db") || pod["automountServiceAccountToken"] != false || pod["enableServiceLinks"] != false {
 			t.Errorf("unexpected readiness or security configuration for %s: %v", name, pod)
 		}
@@ -287,6 +295,77 @@ seed:
 	}
 	if _, err := runtime.claimSlot(ctx, next); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestKubeRuntimeRejectsUnapprovedImagesBeforeBuilding(t *testing.T) {
+	runtime, api := newKubeTestRuntime(t)
+	spec := &ComposeSpec{Version: 1, Services: map[string]*ComposeService{
+		"app":    {Build: "."},
+		"worker": {Image: "registry.example.org/team/worker:stable", DependsOn: []string{"app"}},
+	}}
+	ref := PreviewRef{Repo: "acme/one", PR: 1, SHA: "revision"}
+	err := runtime.deploy(t.Context(), ref, spec, "", func(context.Context, string, *ComposeService) (string, int, error) {
+		t.Fatal("builder called for a preview containing an unapproved image")
+		return "", 0, nil
+	}, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "not approved") || len(api.objects) != 0 {
+		t.Fatalf("expected rejected image and no resources, got %v and %d resources", err, len(api.objects))
+	}
+	for _, call := range api.calls {
+		if !strings.HasPrefix(call, "GET ") {
+			t.Fatalf("unexpected resource mutation for an unapproved image: %s", call)
+		}
+	}
+}
+
+func TestKubeRuntimeSeedsPostgresFromApprovedMirror(t *testing.T) {
+	runtime, api := newKubeTestRuntime(t)
+	runtime.approvedImages["postgres:16-alpine"] = "registry.test/mirror/database@sha256:" + strings.Repeat("b", 64)
+	spec := &ComposeSpec{
+		Version: 1,
+		Services: map[string]*ComposeService{
+			"db": {Image: "postgres:16-alpine", Port: 5433},
+		},
+		Seed: &ComposeSeed{After: "db", SQL: "seed.sql"},
+	}
+	ref := PreviewRef{Repo: "acme/one", PR: 1, SHA: "revision"}
+	err := runtime.deploy(t.Context(), ref, spec, "", nil, func(context.Context, string) ([]byte, error) {
+		return []byte("SELECT 1;"), nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := api.objects[kubeJobs.path("slot-a", kubeSeedName)]; !exists {
+		t.Fatal("expected seed job for PostgreSQL pulled from a mirror")
+	}
+}
+
+func TestLoadKubeApprovedImages(t *testing.T) {
+	pinned := "registry.example.org:5000/team/worker@sha256:" + strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name, config string
+		want         map[string]string
+	}{
+		{"default", "", map[string]string{"postgres:16-alpine": kubeDefaultPostgresImage}},
+		{"disabled", "{}", map[string]string{}},
+		{"override", fmt.Sprintf(`{"worker:stable":%q}`, pinned), map[string]string{"worker:stable": pinned}},
+		{"null", "null", nil},
+		{"tag", `{"worker:stable":"registry.example.org/team/worker:stable"}`, nil},
+		{"implicit registry", fmt.Sprintf(`{"worker:stable":"team/worker@sha256:%s"}`, strings.Repeat("a", 64)), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := loadKubeApprovedImages(tc.config)
+			if tc.want == nil {
+				if err == nil {
+					t.Fatal("invalid image configuration accepted")
+				}
+				return
+			}
+			if err != nil || !maps.Equal(got, tc.want) {
+				t.Fatalf("approved images = %v, %v; want %v", got, err, tc.want)
+			}
+		})
 	}
 }
 

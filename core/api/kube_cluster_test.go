@@ -14,7 +14,7 @@ import (
 func TestKubeClusterPreview(t *testing.T) {
 	ingressURL := os.Getenv("HATCH_TEST_INGRESS_URL")
 	if ingressURL == "" {
-		t.Skip("set HATCH_TEST_INGRESS_URL and configure the Kubernetes client for a dedicated test slot")
+		t.Skip("set HATCH_TEST_INGRESS_URL, configure a dedicated test slot, and approve the postgres:16-alpine and nginx:alpine fixtures in HATCH_KUBE_APPROVED_IMAGES")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()

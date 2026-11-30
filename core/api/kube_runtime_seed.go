@@ -11,7 +11,7 @@ func (k *kubeRuntime) seedPostgres(ctx context.Context, slot *kubeSlot, plan kub
 	if seed == nil {
 		return errors.New("no seed file loader")
 	}
-	if kubeDependencyPort(plan.name, plan.image) != 5432 && plan.port != 5432 && plan.service.Env["POSTGRES_PASSWORD"] == "" {
+	if plan.dependencyPort != 5432 && plan.port != 5432 && plan.service.Env["POSTGRES_PASSWORD"] == "" {
 		return errors.New("seed target is not recognized as PostgreSQL")
 	}
 	ctx, cancel := context.WithTimeout(ctx, kubeReadyTimeout)
