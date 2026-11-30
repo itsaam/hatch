@@ -32,6 +32,8 @@ BuildKit separately for concurrent builds.
    ingress controller and a default dynamic StorageClass. To select a different
    StorageClass or size, patch the PostgreSQL claim template before the first
    deployment. Back up PostgreSQL and `HATCH_SECRET_KEY` together.
+   Set a [per-pod process limit](#limit-processes-per-pod) on every node that can
+   host previews.
 3. Match the ingress and DNS selectors in the [preview network policy](base/preview-slot/network.yaml)
    to the target cluster. The base permits ingress from the selected controller
    and communication within each preview namespace. Egress permits same-slot
@@ -159,6 +161,21 @@ if `HATCH_KUBE_TLS_SECRET` is omitted. If the API or landing GHCR packages are
 private, configure pull-only credentials separately in `hatch-system` and patch
 the corresponding pod specs. Preview pods use an unbound default service account
 with token automount disabled. The kubelet uses pull credentials independently.
+
+## Limit processes per pod
+
+Set a positive kubelet `podPidsLimit` on every node that can run previews. The
+limit counts processes and threads for the entire pod. Choose a value based on
+peak workload demand and the node's process capacity. Namespace quotas for CPU
+and memory do not bound process counts. [Kubernetes PID limits](https://kubernetes.io/docs/concepts/policy/pid-limiting/)
+
+On K3s 1.32 or later, install the [512 PID example](k3s/pod-pids-limit.conf) as
+a drop-in beside the existing kubelet defaults. For the default K3s data
+directory, use `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-hatch-pod-pids.conf`.
+Coordinate the K3s service restart with the node operator. Verify the effective
+setting with `kubectl get --raw /api/v1/nodes/<node>/proxy/configz` as a cluster
+administrator. Verify a newly created pod before allowing previews and recreate
+existing preview pods that predate the setting. [K3s kubelet configuration](https://docs.k3s.io/installation/configuration#kubelet-configuration-files)
 
 ## Approve prebuilt service images
 

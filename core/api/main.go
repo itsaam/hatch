@@ -147,19 +147,38 @@ func main() {
 	}
 	switch runtime := getenv("HATCH_RUNTIME", "docker"); runtime {
 	case "docker":
-		inspectCtx, cancel := context.WithTimeout(rootCtx, 5*time.Second)
+		inspectCtx, cancel := context.WithTimeout(rootCtx, 15*time.Second)
+		if err := deployer.checkDockerResourceSupport(inspectCtx); err != nil {
+			cancel()
+			log.Fatalf("Docker preview resources: %v", err)
+		}
 		info, err := deployer.inspectDockerImage(inspectCtx, getenv("HATCH_DOCKER_RELAY_IMAGE", "hatch-api:local"))
-		cancel()
 		if err != nil {
+			cancel()
 			log.Fatalf("HATCH_DOCKER_RELAY_IMAGE must be a locally available Hatch API image: %v", err)
 		}
 		deployer.relayImage = info.ID
+		deployer.dockerReadonlyPaths, err = deployer.prepareDockerPreviewStorage(inspectCtx)
+		cancel()
+		if err != nil {
+			log.Fatalf("Docker preview storage: %v", err)
+		}
+		deployer.trustLocalDockerBuilds, err = strconv.ParseBool(getenv("HATCH_TRUST_LOCAL_DOCKER_BUILDS", "false"))
+		if err != nil {
+			log.Fatal("HATCH_TRUST_LOCAL_DOCKER_BUILDS must be a boolean")
+		}
+		if os.Getenv("HATCH_BUILDKIT_ADDR") != "" {
+			deployer.kubeBuilder, err = newRemoteBuilder(false)
+			if err != nil {
+				log.Fatalf("Docker preview builder: %v", err)
+			}
+		}
 	case "kubernetes":
 		deployer.kube, err = newKubeRuntime()
 		if err != nil {
 			log.Fatalf("Kubernetes runtime: %v", err)
 		}
-		deployer.kubeBuilder, err = newKubeBuilder()
+		deployer.kubeBuilder, err = newRemoteBuilder(true)
 		if err != nil {
 			log.Fatalf("Kubernetes builder: %v", err)
 		}

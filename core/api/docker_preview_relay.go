@@ -31,7 +31,7 @@ func dockerPreviewPort(svc *ComposeService, image *dockerImageInfo) string {
 		return strconv.Itoa(svc.Port)
 	}
 	firstTCPPort := 0
-	if svc.Build != "" {
+	if strings.TrimSpace(svc.Build) != "" {
 		for entry := range image.Config.ExposedPorts {
 			portText, protocol, _ := strings.Cut(entry, "/")
 			if protocol != "" && protocol != "tcp" {
@@ -85,6 +85,7 @@ func (d *Deployer) runComposeRelay(ctx context.Context, ref PreviewRef, slug, ho
 		HostConfig: composeHostConfig{
 			RestartPolicy: restartPolicy{Name: "unless-stopped"},
 			NetworkMode:   privateNetwork, Memory: 64 << 20, NanoCPUs: 250_000_000, PidsLimit: 64,
+			MemorySwap: 64 << 20, LogConfig: dockerPreviewLogConfig(),
 			ReadonlyRootfs: true, CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges=true"},
 			Sysctls: map[string]string{"net.ipv4.ip_forward": "0", "net.ipv6.conf.all.forwarding": "0"},
 		},
