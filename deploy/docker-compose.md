@@ -45,7 +45,16 @@ Access to `/var/run/docker.sock` lets the API administer the Docker host.
 The [socket hardening guide](../security/README.md) documents the Compose
 override, API proxy and container creation filter.
 
-Once the configuration is ready, run `docker compose up -d`. Check
+Preview application containers stay on their own Docker network. Hatch starts
+a small HTTP relay that joins that network and the Traefik network. The relay
+uses the locally available Hatch API image identified by
+`HATCH_DOCKER_RELAY_IMAGE`. The supplied Compose file builds that image as
+`hatch-api:local` by default. For a custom deployment, point the setting at the
+local Hatch API image built from the same release as the coordinator. Hatch
+checks that the relay can connect to the application before marking a preview
+as running. Preview images must leave Traefik routing labels to Hatch.
+
+Once the configuration is ready, run `docker compose up -d --build`. Check
 `/readyz`, request a preview with `@hatchpr preview`, and close the test PR to
 verify cleanup.
 
@@ -55,7 +64,7 @@ New Docker previews get hostnames beginning with `pv-`. Each hostname and
 Docker resource name includes a hash of the full repository name. Existing
 previews with repository and PR labels remain accessible at their current URLs
 until they are closed or rebuilt. Rebuild them once after upgrading to move
-them to the new names.
+them to the new names and put their application containers behind the relay.
 
 Hatch requires repository and PR ownership labels for log access and container
 cleanup. Check older containers without those labels, legacy `hatch-net-`

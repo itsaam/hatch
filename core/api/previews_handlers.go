@@ -498,27 +498,31 @@ func (d *Deployer) previewRuntimeLogs(ctx context.Context, ref PreviewRef, tail 
 // doesn't exist anymore.
 var errContainerNotFound = fmt.Errorf("container not found")
 
-// exposedContainerID prefers the routed service, then the default web service.
+// exposedContainerID prefers the application targeted by the ingress relay.
 func (d *Deployer) exposedContainerID(ctx context.Context, repo string, pr int) (string, error) {
 	containers, err := d.listStackContainers(ctx, repo, pr)
 	if err != nil {
 		return "", err
 	}
-	if len(containers) == 0 {
-		return "", nil
-	}
-
+	var first, web string
 	for _, c := range containers {
-		if c.Labels["traefik.enable"] == "true" {
+		if c.Labels["hatch.relay"] == "true" {
+			continue
+		}
+		if c.Labels["hatch.exposed"] == "true" || c.Labels["traefik.enable"] == "true" {
 			return c.ID, nil
 		}
-	}
-	for _, c := range containers {
 		if c.Labels["hatch.service"] == "web" {
-			return c.ID, nil
+			web = c.ID
+		}
+		if first == "" {
+			first = c.ID
 		}
 	}
-	return containers[0].ID, nil
+	if web != "" {
+		return web, nil
+	}
+	return first, nil
 }
 
 // containerLogs fetches the last `tail` lines of stdout+stderr from a
