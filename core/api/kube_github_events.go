@@ -53,13 +53,33 @@ func (d *Deployer) queueKubeObservedPullRequest(ctx context.Context, ref Preview
 			return err
 		}
 		fresh, err := rememberKubeCommand(ctx, tx, commentID)
-		if err != nil || !fresh {
+		if err != nil {
+			return err
+		}
+		if !fresh {
+			if approvedAt != nil {
+				var replyPending bool
+				if err := tx.QueryRow(ctx, `SELECT owner_retry_notified IS FALSE
+					FROM kube_chatops_commands WHERE comment_id=$1`, commentID).Scan(&replyPending); err != nil {
+					return err
+				}
+				if replyPending {
+					rejected = errStaleOwnerApproval
+				}
+			}
+			return nil
+		}
+		rejectStale := func() error {
+			rejected = errStaleOwnerApproval
+			if approvedAt == nil {
+				return nil
+			}
+			_, err := tx.Exec(ctx, `UPDATE kube_chatops_commands SET owner_retry_notified=false WHERE comment_id=$1`, commentID)
 			return err
 		}
 		pr, err := read(ctx, ref)
 		if errors.Is(err, errStaleOwnerApproval) && commentID != 0 {
-			rejected = errStaleOwnerApproval
-			return nil
+			return rejectStale()
 		}
 		if err != nil {
 			return err
@@ -86,8 +106,7 @@ func (d *Deployer) queueKubeObservedPullRequest(ctx context.Context, ref Preview
 			}
 			if expectedHead != "" && pr.Head.SHA != expectedHead {
 				// Commit the command record so a redelivery cannot select a new head.
-				rejected = errStaleOwnerApproval
-				return nil
+				return rejectStale()
 			}
 			if expectedHead == "" {
 				ref.SHA = pr.Head.SHA
@@ -139,7 +158,7 @@ func (d *Deployer) queueKubeObservedPullRequest(ctx context.Context, ref Preview
 		if approvedAt != nil {
 			// A replacement always gets a new id, including writes by versions
 			// that do not know about the selected commit columns.
-			if _, err := tx.Exec(ctx, `UPDATE kube_operations SET owner_selection_id=id, owner_selection_sha=$3
+			if _, err := tx.Exec(ctx, `UPDATE kube_operations SET owner_selection_id=id, owner_selection_sha=$3, owner_verified_id=id
 				WHERE repo_full_name=$1 AND pr_number=$2`, ref.Repo, ref.PR, ref.SHA); err != nil {
 				return err
 			}

@@ -254,7 +254,7 @@ func TestOwnerPreviewRejectsUnlistedCommit(t *testing.T) {
 			body := []byte(fmt.Sprintf(`{
 				"action":"created","installation":{"id":123},"repository":{"full_name":"itsaam/demo"},
 				"issue":{"number":42,"pull_request":{},"user":{"login":"itsaam"}},
-				"comment":{"id":1,"body":%q,"user":{"login":"itsaam","type":"User"}}
+				"comment":{"id":1,"body":%q,"created_at":"2026-11-27T00:00:00Z","user":{"login":"itsaam","type":"User"}}
 			}`, tc.command))
 			req := httptest.NewRequest(http.MethodPost, "/api/github/webhook", bytes.NewReader(body))
 			req.Header.Set(signatureHeader, signBody(secret, body))

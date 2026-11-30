@@ -56,8 +56,64 @@ const (
 	commentMentionAck     = "👀 On it."
 	commentMentionUnauthz = "🚫 Only the PR author or repository collaborators can use this command."
 	commentMentionClosed  = "🚫 Reopen this pull request before requesting a preview."
-	commentPreviewChanged = "The pull request changed while Hatch was handling the command. Request a new preview."
+	commentPreviewChanged = "Hatch could not verify the requested revision. Review the latest commit and run the preview command again."
 )
+
+func recordOwnerPreviewHead(ctx context.Context, pool *pgxpool.Pool, ref PreviewRef, sourceAt time.Time, reset bool, readStartedAt *time.Time) error {
+	_, err := pool.Exec(ctx, `INSERT INTO owner_preview_heads AS known
+		(repo_full_name, pr_number, installation_id, head_ref, head_sha, source_at, observed_at)
+		VALUES ($1,$2,$3,$4,$5,$6,GREATEST(clock_timestamp(), $6))
+		ON CONFLICT (repo_full_name, pr_number) DO UPDATE
+		SET installation_id=EXCLUDED.installation_id, head_ref=EXCLUDED.head_ref,
+		    head_sha=EXCLUDED.head_sha, source_at=EXCLUDED.source_at,
+		    observed_at=CASE WHEN known.installation_id=EXCLUDED.installation_id
+		      AND known.head_ref=EXCLUDED.head_ref AND known.head_sha=EXCLUDED.head_sha
+		      AND NOT ($7 AND known.source_at < EXCLUDED.source_at)
+		      THEN known.observed_at ELSE EXCLUDED.observed_at END
+		WHERE known.source_at <= EXCLUDED.source_at
+		  AND ($8::timestamptz IS NULL OR known.observed_at <= $8)`,
+		strings.ToLower(ref.Repo), ref.PR, ref.InstallationID, ref.Branch, ref.SHA, sourceAt, reset, readStartedAt)
+	return err
+}
+
+func ownerPreviewHeadObserved(ctx context.Context, pool *pgxpool.Pool, ref PreviewRef, commandID int64, approvedAt time.Time) (bool, error) {
+	var observed bool
+	err := pool.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM owner_preview_heads WHERE repo_full_name=$1 AND pr_number=$2
+		AND installation_id=$3 AND head_ref=$4 AND head_sha=$5 AND observed_at < $6
+	) AND NOT EXISTS (
+		SELECT 1 FROM kube_chatops_commands WHERE comment_id=$7 AND owner_retry_notified IS NOT NULL
+	)`, strings.ToLower(ref.Repo), ref.PR, ref.InstallationID, ref.Branch, ref.SHA, approvedAt, commandID).Scan(&observed)
+	return observed, err
+}
+
+func replyOwnerPreviewRetry(ctx context.Context, pool *pgxpool.Pool, app *AppClient, ref PreviewRef, commandID int64) error {
+	// Remember the rejection before calling GitHub so a redelivery can
+	// finish the reply but cannot execute the command.
+	var replyPending bool
+	err := pool.QueryRow(ctx, `INSERT INTO kube_chatops_commands AS command (comment_id, owner_retry_notified)
+		VALUES ($1,false) ON CONFLICT (comment_id) DO UPDATE SET owner_retry_notified=command.owner_retry_notified
+		RETURNING command.owner_retry_notified IS FALSE`, commandID).Scan(&replyPending)
+	if err != nil || !replyPending {
+		return err
+	}
+	owner, repo, _ := splitRepo(ref.Repo)
+	if _, err := app.CommentPR(ctx, ref.InstallationID, owner, repo, ref.PR, commentPreviewChanged); err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, `UPDATE kube_chatops_commands SET owner_retry_notified=true
+		WHERE comment_id=$1 AND owner_retry_notified IS FALSE`, commandID)
+	return err
+}
+
+func writeOwnerPreviewRetry(w http.ResponseWriter, ctx context.Context, pool *pgxpool.Pool, app *AppClient, ref PreviewRef, commandID int64) {
+	if err := replyOwnerPreviewRetry(ctx, pool, app, ref, commandID); err != nil {
+		log.Printf("reply to owner preview request %s#%d: %v", ref.Repo, ref.PR, err)
+		http.Error(w, "could not reply to preview command", http.StatusBadGateway)
+		return
+	}
+	writeOK(w)
+}
 
 // handleIssueCommentEvent handles the `issue_comment` webhook event. It
 // reuses the same authorization gates as the `pull_request` handler (owner
@@ -115,6 +171,7 @@ func handleIssueCommentEvent(w http.ResponseWriter, r *http.Request, body []byte
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
+	readStartedAt := time.Now().UTC()
 	pr, err := app.GetPullRequest(ctx, ev.Installation.ID, owner, repo, ev.Issue.Number)
 	if err != nil {
 		log.Printf("issue_comment: get pr %s#%d: %v", ev.Repository.FullName, ev.Issue.Number, err)
@@ -166,11 +223,11 @@ func handleIssueCommentEvent(w http.ResponseWriter, r *http.Request, body []byte
 			http.Error(w, "invalid pull request head", http.StatusBadGateway)
 			return
 		}
+		if ownerCommandOnly && (ev.Comment.CreatedAt.IsZero() || ev.Comment.ID <= 0) {
+			http.Error(w, "missing comment identity or creation time", http.StatusBadRequest)
+			return
+		}
 		if ownerCommandOnly && requestedSHA == "" {
-			if ev.Comment.CreatedAt.IsZero() {
-				http.Error(w, "missing comment creation time", http.StatusBadRequest)
-				return
-			}
 			var enabledAt time.Time
 			if err := pool.QueryRow(ctx, `SELECT enabled_at FROM preview_command_activation WHERE singleton`).Scan(&enabledAt); err != nil {
 				http.Error(w, "could not verify preview command activation", http.StatusInternalServerError)
@@ -180,11 +237,37 @@ func handleIssueCommentEvent(w http.ResponseWriter, r *http.Request, body []byte
 				writeOK(w)
 				return
 			}
+			observedHead, err := ownerPreviewHeadObserved(ctx, pool, ref, ev.Comment.ID, ev.Comment.CreatedAt)
+			if err != nil {
+				log.Printf("verify owner preview head %s#%d: %v", ref.Repo, ref.PR, err)
+				http.Error(w, "could not verify preview head", http.StatusServiceUnavailable)
+				return
+			}
+			if !observedHead {
+				// Existing PRs may not have sent a head event since upgrading.
+				// Record the read for a later comment. A newer head observed
+				// while this read was in flight takes precedence.
+				seenAt := readStartedAt
+				if ev.Comment.CreatedAt.After(seenAt) {
+					seenAt = ev.Comment.CreatedAt
+				}
+				if err := recordOwnerPreviewHead(ctx, pool, ref, seenAt, false, &readStartedAt); err != nil {
+					log.Printf("record owner preview head %s#%d: %v", ref.Repo, ref.PR, err)
+					http.Error(w, "could not record preview head", http.StatusServiceUnavailable)
+					return
+				}
+				writeOwnerPreviewRetry(w, ctx, pool, app, ref, ev.Comment.ID)
+				return
+			}
 		}
 		if requestedSHA != "" && requestedSHA != pr.Head.SHA {
 			ref.SHA = requestedSHA
 			contains, err := app.pullRequestContainsCommit(ctx, ref, pr.Head.SHA, time.Time{})
 			if errors.Is(err, errStaleOwnerApproval) {
+				if ownerCommandOnly {
+					writeOwnerPreviewRetry(w, ctx, pool, app, ref, ev.Comment.ID)
+					return
+				}
 				_, _ = app.CommentPR(ctx, ev.Installation.ID, owner, repo, ev.Issue.Number, commentPreviewChanged)
 				writeOK(w)
 				return
@@ -207,10 +290,6 @@ func handleIssueCommentEvent(w http.ResponseWriter, r *http.Request, body []byte
 			var approvedAt *time.Time
 			read := deployer.githubPullState
 			if ownerCommandOnly {
-				if ev.Comment.CreatedAt.IsZero() || ev.Comment.ID <= 0 {
-					http.Error(w, "missing comment identity or creation time", http.StatusBadRequest)
-					return
-				}
 				approvedAt = &ev.Comment.CreatedAt
 				read = func(ctx context.Context, ref PreviewRef) (*pullState, error) {
 					ref.SHA = pr.Head.SHA
@@ -221,6 +300,10 @@ func handleIssueCommentEvent(w http.ResponseWriter, r *http.Request, body []byte
 			queued, err = deployer.queueKubeObservedPullRequest(ctx, ref, kubePullRedeploy, ev.Comment.ID,
 				pr.Head.SHA, approvedAt, read)
 			if errors.Is(err, errStaleOwnerApproval) {
+				if ownerCommandOnly {
+					writeOwnerPreviewRetry(w, ctx, pool, app, ref, ev.Comment.ID)
+					return
+				}
 				_, _ = app.CommentPR(ctx, ev.Installation.ID, owner, repo, ev.Issue.Number,
 					commentPreviewChanged)
 				writeOK(w)
@@ -237,6 +320,29 @@ func handleIssueCommentEvent(w http.ResponseWriter, r *http.Request, body []byte
 				return
 			}
 		} else {
+			if ownerCommandOnly {
+				var rejected bool
+				if err := pool.QueryRow(ctx, `SELECT EXISTS (
+					SELECT 1 FROM kube_chatops_commands WHERE comment_id=$1 AND owner_retry_notified IS NOT NULL
+				)`, ev.Comment.ID).Scan(&rejected); err != nil {
+					http.Error(w, "could not verify preview approval", http.StatusServiceUnavailable)
+					return
+				}
+				if rejected {
+					writeOwnerPreviewRetry(w, ctx, pool, app, ref, ev.Comment.ID)
+					return
+				}
+				approved := ref
+				approved.SHA = pr.Head.SHA
+				if _, err := app.ownerPreviewPullState(ctx, approved, ev.Comment.CreatedAt); err != nil {
+					if errors.Is(err, errStaleOwnerApproval) {
+						writeOwnerPreviewRetry(w, ctx, pool, app, ref, ev.Comment.ID)
+						return
+					}
+					http.Error(w, "could not verify preview approval", http.StatusBadGateway)
+					return
+				}
+			}
 			_, err = pool.Exec(ctx, upsertPendingPreviewSQL, ref.Repo, ref.PR, ref.Branch, ref.SHA, nullableInt64(ref.InstallationID))
 		}
 		if err != nil {

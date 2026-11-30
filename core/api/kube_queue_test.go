@@ -35,6 +35,7 @@ func TestKubeQueuePostgreSQL(t *testing.T) {
 	}
 	ref := PreviewRef{Repo: "acme/app", PR: 123, Branch: "fix", SHA: strings.Repeat("a", 40)}
 	mustExec(pool, migrationKubeOwnerPreviewCommit)
+	mustExec(pool, migrationOwnerPreviewHead)
 	mustExec(pool, `UPDATE preview_command_activation SET enabled_at='2026-11-26T00:00:00Z'`)
 	mustExec(pool, `INSERT INTO previews (repo_full_name, pr_number, branch, commit_sha, status) VALUES ($1,$2,$3,$4,'pending')`, ref.Repo, ref.PR, ref.Branch, ref.SHA)
 	if !d.enqueueKubeOperation(ref, "deploy") {
@@ -327,17 +328,51 @@ func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 		{"reopened", "collaborator", "@hatchpr preview", ""},
 		{"unrelated", "itsaam", "@hatchpr preview " + unrelated, ""},
 		{"before-activation", "itsaam", "@hatchpr preview", ""},
+		{"observed-event", "itsaam", "@hatchpr preview", sha},
+		{"unobserved", "itsaam", "@hatchpr preview", ""},
+		{"new-head", "itsaam", "@hatchpr preview", ""},
+		{"same-second", "itsaam", "@hatchpr preview", ""},
+		{"late-delivery", "itsaam", "@hatchpr preview", ""},
+		{"in-flight-head", "itsaam", "@hatchpr preview", ""},
+		{"docker-stale", "itsaam", "@hatchpr preview " + sha, ""},
 	} {
 		t.Run(tc.repo, func(t *testing.T) {
 			fullName := "itsaam/" + tc.repo
+			if tc.repo == "docker-stale" {
+				testRuntime := d.kube
+				d.kube = nil
+				defer func() { d.kube = testRuntime }()
+			}
 			closeDuringRead := make(chan time.Time, 1)
 			headChanged := make(chan struct{})
 			baseChanged := make(chan struct{})
 			reopenDuringLookup := make(chan struct{}, 1)
+			replyUnavailable := make(chan struct{}, 1)
+			retryReply := tc.repo == "unobserved" || tc.repo == "docker-stale"
+			if retryReply {
+				replyUnavailable <- struct{}{}
+			}
+			changeDuringRead := make(chan struct{}, 1)
+			if tc.repo == "in-flight-head" {
+				changeDuringRead <- struct{}{}
+			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/repos/" + fullName + "/pulls/42":
-					fmt.Fprintf(w, `{"state":"open","user":{"login":%q},"head":{"sha":%q,"ref":"test","repo":{"full_name":%q}}}`, tc.author, sha, fullName)
+					head := sha
+					select {
+					case <-changeDuringRead:
+						head = previous
+						ref := PreviewRef{Repo: fullName, PR: 42, Branch: "test", SHA: sha, InstallationID: 123}
+						eventAt := time.Now().UTC().Truncate(time.Second).Add(-time.Second)
+						if err := recordOwnerPreviewHead(r.Context(), d.pool, ref, eventAt, false, nil); err != nil {
+							t.Error(err)
+							w.WriteHeader(http.StatusInternalServerError)
+							return
+						}
+					default:
+					}
+					fmt.Fprintf(w, `{"state":"open","user":{"login":%q},"head":{"sha":%q,"ref":"test","repo":{"full_name":%q}}}`, tc.author, head, fullName)
 				case "/graphql":
 					var request struct{ Query string }
 					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
@@ -356,7 +391,7 @@ func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 					default:
 					}
 					events := "[]"
-					if tc.repo == "reopened" {
+					if tc.repo == "reopened" || tc.repo == "docker-stale" {
 						events = `[{"createdAt":"2026-11-27T00:01:00Z"}]`
 					}
 					if strings.Contains(request.Query, "commits(last:") {
@@ -382,6 +417,12 @@ func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 						"headRepository":{"nameWithOwner":%q},"timelineItems":{"nodes":%s},
 						"commits":{"nodes":%s,"pageInfo":{"hasPreviousPage":false}}}}}}`, head, fullName, events, commits)
 				case "/repos/" + fullName + "/issues/42/comments":
+					select {
+					case <-replyUnavailable:
+						w.WriteHeader(http.StatusBadGateway)
+						return
+					default:
+					}
 					w.WriteHeader(http.StatusCreated)
 					io.WriteString(w, `{"id":123}`)
 				default:
@@ -401,18 +442,67 @@ func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 			if tc.repo == "before-activation" {
 				createdAt = createdAt.AddDate(0, 0, -2)
 			}
-			body := fmt.Sprintf(`{
+			postHead := func(head string, at time.Time) {
+				t.Helper()
+				event := fmt.Sprintf(`{"action":"synchronize","number":42,"installation":{"id":123},"repository":{"full_name":%q},
+					"pull_request":{"updated_at":%q,"head":{"sha":%q,"ref":"test","repo":{"full_name":%q}}}}`,
+					fullName, at.Format(time.RFC3339), head, fullName)
+				resp := postWebhook(t, h, secret, []byte(event))
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					t.Fatalf("head observation status = %d, want 200", resp.StatusCode)
+				}
+			}
+			switch tc.repo {
+			case "observed-event":
+				createdAt = time.Now().UTC().Truncate(time.Second).Add(15 * time.Second)
+				postHead(sha, createdAt.Add(-time.Second))
+			case "late-delivery":
+				createdAt = time.Now().UTC().Truncate(time.Second).Add(-10 * time.Second)
+				postHead(previous, createdAt.Add(5*time.Second))
+			case "in-flight-head":
+				createdAt = time.Now().UTC().Truncate(time.Second).Add(-10 * time.Second)
+			case "solo", "reopened", "before-activation", "new-head", "same-second":
+				seenAt := createdAt.Add(-time.Second)
+				seenSHA := sha
+				if tc.repo == "new-head" {
+					seenSHA = previous
+				}
+				if tc.repo == "same-second" {
+					seenAt = createdAt
+				}
+				if _, err := d.pool.Exec(t.Context(), `INSERT INTO owner_preview_heads
+					(repo_full_name,pr_number,installation_id,head_ref,head_sha,source_at,observed_at)
+					VALUES ($1,42,123,'test',$2,$3,$3)`, fullName, seenSHA, seenAt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			postCommand := func(id int, at time.Time, wantStatus int) {
+				t.Helper()
+				body := fmt.Sprintf(`{
 				"action":"created","installation":{"id":123},"repository":{"full_name":%q},
 				"issue":{"number":42,"pull_request":{},"user":{"login":%q}},
 				"comment":{"id":%d,"body":%q,"created_at":%q,"user":{"login":"itsaam","type":"User"}}
-			}`, fullName, tc.author, 200+i, tc.command, createdAt.Format(time.RFC3339))
-			req := httptest.NewRequest(http.MethodPost, "/api/github/webhook", strings.NewReader(body))
-			req.Header.Set(signatureHeader, signBody(secret, []byte(body)))
-			req.Header.Set(eventHeader, "issue_comment")
-			rec := httptest.NewRecorder()
-			h(rec, req)
-			if rec.Code != http.StatusOK {
-				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+				}`, fullName, tc.author, id, tc.command, at.Format(time.RFC3339))
+				req := httptest.NewRequest(http.MethodPost, "/api/github/webhook", strings.NewReader(body))
+				req.Header.Set(signatureHeader, signBody(secret, []byte(body)))
+				req.Header.Set(eventHeader, "issue_comment")
+				rec := httptest.NewRecorder()
+				h(rec, req)
+				if rec.Code != wantStatus {
+					t.Fatalf("status = %d, want %d: %s", rec.Code, wantStatus, rec.Body.String())
+				}
+			}
+			if retryReply {
+				postCommand(200+i, createdAt, http.StatusBadGateway)
+				postCommand(200+i, createdAt, http.StatusOK)
+				var notified bool
+				if err := d.pool.QueryRow(t.Context(), `SELECT owner_retry_notified FROM kube_chatops_commands WHERE comment_id=$1`,
+					200+i).Scan(&notified); err != nil || !notified {
+					t.Fatalf("redelivery should send the pending reply: notified=%t, err=%v", notified, err)
+				}
+			} else {
+				postCommand(200+i, createdAt, http.StatusOK)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
@@ -424,6 +514,17 @@ func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 			if tc.wantSHA == "" {
 				if !errors.Is(err, pgx.ErrNoRows) {
 					t.Fatalf("ineligible owner command queued: SHA=%q operation=%q err=%v", gotSHA, operation, err)
+				}
+				if tc.repo == "late-delivery" || tc.repo == "in-flight-head" {
+					if tc.repo == "late-delivery" {
+						postHead(previous, createdAt.Add(6*time.Second))
+					}
+					postCommand(800+i, time.Now().UTC().Truncate(time.Second).Add(15*time.Second), http.StatusOK)
+					err := d.pool.QueryRow(ctx, `SELECT commit_sha FROM previews WHERE repo_full_name=$1 AND pr_number=42`,
+						fullName).Scan(&gotSHA)
+					if err != nil || gotSHA != sha {
+						t.Fatalf("retry after a fresh read = (%q, %v), want %q", gotSHA, err, sha)
+					}
 				}
 				return
 			}
@@ -454,14 +555,19 @@ func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 				if _, err := d.ownerPreviewJobPullState(ctx, job); !errors.Is(err, errStaleOwnerApproval) {
 					t.Fatalf("historical approval survived a head change: %v", err)
 				}
-				// Simulate the older binary replacing the operation without
-				// writing the selection columns introduced by this release.
+				// The older binary recorded a selection but did not verify
+				// that a bare command had observed the head before approval.
 				if err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 					if _, err := tx.Exec(ctx, `UPDATE kube_pull_request_events SET head_sha=$3, owner_approved_at=$4
 						WHERE repo_full_name=$1 AND pr_number=$2`, current.Repo, current.PR, current.SHA, createdAt.Add(time.Minute)); err != nil {
 						return err
 					}
-					return queueKubePreviewTx(ctx, tx, current, true)
+					if err := queueKubePreviewTx(ctx, tx, current, true); err != nil {
+						return err
+					}
+					_, err := tx.Exec(ctx, `UPDATE kube_operations SET owner_selection_id=id, owner_selection_sha=$3
+						WHERE repo_full_name=$1 AND pr_number=$2`, current.Repo, current.PR, current.SHA)
+					return err
 				}); err != nil {
 					t.Fatal(err)
 				}
@@ -470,8 +576,8 @@ func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 					current.Repo, current.PR).Scan(&legacyID); err != nil {
 					t.Fatal(err)
 				}
-				if _, head, err := d.ownerPreviewJobApproval(ctx, kubeOperation{id: legacyID, ref: current}); err != nil || head != current.SHA {
-					t.Fatalf("legacy approval = (%s, %v), want (%s, nil)", head, err, current.SHA)
+				if _, _, err := d.ownerPreviewJobApproval(ctx, kubeOperation{id: legacyID, ref: current}); !errors.Is(err, errStaleOwnerApproval) {
+					t.Fatalf("legacy operation should need a fresh approval: %v", err)
 				}
 				if _, _, err := d.ownerPreviewJobApproval(ctx, kubeOperation{id: legacyID, ref: ref}); !errors.Is(err, errStaleOwnerApproval) {
 					t.Fatalf("legacy operation inherited a historical approval: %v", err)
