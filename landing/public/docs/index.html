@@ -253,7 +253,7 @@ EXPOSE 80</code></pre>
     <p>Docker Compose uses a dedicated Docker network for each preview. Kubernetes assigns a separate preconfigured namespace with its own resource quota and network policy. Services share the preview's network. Closing the PR removes the preview resources.</p>
 
     <h2 id="dashboard">Dashboard and logs</h2>
-    <p>Open the <a href="/app/">dashboard</a> with your instance's admin token to view preview status, build and runtime logs, and repository secrets. You can redeploy or stop a preview from the dashboard.</p>
+    <p>Open the <a href="/app/">dashboard</a> with your instance's admin token to view preview status, build and runtime logs, and repository secrets. You can redeploy or stop a preview from the dashboard. Enter your admin token again when you reload or reopen the dashboard.</p>
 
     <h2 id="ttl">Preview lifetime</h2>
     <p>The default expiration time is seven days without a preview update. Operators can change <code>PREVIEW_TTL_HOURS</code>. To recreate an expired preview in manual mode, comment <code>@hatchpr preview</code> again.</p>

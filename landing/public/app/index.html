@@ -34,10 +34,13 @@ const API_BASE = (() => {
   return 'https://api.hatchpr.dev';
 })();
 
-const TOKEN_KEY = 'hatch_admin_token';
+// Remove tokens persisted by older dashboards. Storage may be disabled.
+try {
+  localStorage.removeItem('hatch_admin_token');
+} catch {}
 
 const state = {
-  token: localStorage.getItem(TOKEN_KEY) || '',
+  token: '',
   view: 'previews',       // 'previews' | 'secrets'
   filter: 'all',          // all | running | building | failed | expired
   search: '',             // free-text filter on repo / branch / PR
@@ -63,7 +66,6 @@ async function api(path, opts = {}) {
 
   if (res.status === 401) {
     if (token === state.token) {
-      localStorage.removeItem(TOKEN_KEY);
       state.token = '';
       render();
     }
@@ -640,6 +642,7 @@ function viewLogin() {
     try {
       const response = await fetch(API_BASE + '/api/previews', {
         headers: { Authorization: 'Bearer ' + token },
+        redirect: 'error',
       });
       if (!response.ok) {
         error.textContent = response.status === 401
@@ -647,7 +650,6 @@ function viewLogin() {
           : 'Hatch is unavailable. Try again in a moment.';
         return;
       }
-      localStorage.setItem(TOKEN_KEY, token);
       state.token = token;
       loadPreviews();
       startPreviewsPolling();
@@ -686,7 +688,6 @@ function viewTopBar() {
           class: 'nav-action',
           onClick: () => {
             if (!window.confirm('Sign out of Hatch?')) return;
-            localStorage.removeItem(TOKEN_KEY);
             state.token = ''; state.previews = null; state.secrets = null;
             render();
           },
@@ -1170,10 +1171,6 @@ document.addEventListener('keydown', (e) => {
 // boot
 render();
 startTimeAgoTicker();
-if (state.token) {
-  loadPreviews();
-  startPreviewsPolling();
-}
 </script>
 </body>
 </html>
