@@ -79,10 +79,11 @@ the cluster ingress HTTP entrypoint accordingly. Confirm wildcard DNS and edge
 certificate coverage before using a test hostname. See [Cloudflare Tunnel routing](https://developers.cloudflare.com/tunnel/concepts/routing/).
 
 The [Sunny overlay](overlays/sunny/) enables `HATCH_PREVIEW_OWNER_ONLY`.
-Only the GitHub repository owner can run preview commands. PR events cannot
-start builds. The bot asks the owner to confirm the exact head with
-`@hatchpr preview <commit-sha>`. To redeploy on Sunny, use the same command.
-Closing a PR removes its preview. Reopening requires a fresh confirmation.
+Only the GitHub repository owner can run preview commands. Comment
+`@hatchpr preview` to build the current PR head, or
+`@hatchpr preview <full-commit-sha>` to select an earlier commit from the PR.
+Hatch pins the selected commit and checks the PR head again before building and
+publishing. Closing the PR removes its preview. Reopening requires a new command.
 
 Sunny uses `hatchpr.dev` and `api.hatchpr.dev` with the
 `traefik-kubernetes` ingress class. It expects HTTPS at Cloudflare and

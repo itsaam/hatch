@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -61,6 +62,8 @@ func TestKubeQueuePostgreSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := PreviewRef{Repo: "acme/app", PR: 123, Branch: "fix", SHA: strings.Repeat("a", 40)}
+	mustExec(pool, migrationKubeOwnerPreviewCommit)
+	mustExec(pool, `UPDATE preview_command_activation SET enabled_at='2026-11-26T00:00:00Z'`)
 	mustExec(pool, `INSERT INTO previews (repo_full_name, pr_number, branch, commit_sha, status) VALUES ($1,$2,$3,$4,'pending')`, ref.Repo, ref.PR, ref.Branch, ref.SHA)
 	if !d.enqueueKubeOperation(ref, "deploy") {
 		t.Fatal("enqueue initial deploy")
@@ -300,7 +303,7 @@ func TestKubeQueuePostgreSQL(t *testing.T) {
 	}
 
 	commandReader := reader(fixturePull(newHead, "open"))
-	if queued, err := d.queueKubeObservedPullRequest(ctx, ref, kubePullRedeploy, 124, true, nil, commandReader); queued || err != nil {
+	if queued, err := d.queueKubeObservedPullRequest(ctx, ref, kubePullRedeploy, 124, ref.SHA, nil, commandReader); queued || !errors.Is(err, errStaleOwnerApproval) {
 		t.Fatalf("command for an old head queued a build: queued=%v, err=%v", queued, err)
 	}
 	if queued, err := d.queueKubePullRequest(ctx, newHead, kubePullRedeploy, 124, commandReader); queued || err != nil {
@@ -340,23 +343,36 @@ func TestKubeQueuePostgreSQL(t *testing.T) {
 
 func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 	const sha = "f2daa6382a9064a8c1086b5f669f113eb84cf719"
+	const previous = "a7cafdd5af8e7ccbf70b1efdb9d5f85a06bcc796"
+	const unrelated = "3a8a5f897671eb8bacc2d2b46fc2649e37013bea"
 	d.kube = &kubeRuntime{}
-	for _, tc := range []struct {
-		repo, author, command string
-		reopened              bool
+	for i, tc := range []struct {
+		repo, author, command, wantSHA string
 	}{
-		{"solo", "itsaam", "@hatchpr preview " + sha, false},
-		{"shared", "collaborator", "@hatchpr preview " + sha, false},
-		{"reopened", "collaborator", "@hatchpr preview " + sha, true},
+		{"solo", "itsaam", "@hatchpr preview", sha},
+		{"shared", "collaborator", "@hatchpr preview " + sha, sha},
+		{"previous", "collaborator", "@hatchpr preview " + previous, previous},
+		{"reopened", "collaborator", "@hatchpr preview", ""},
+		{"unrelated", "itsaam", "@hatchpr preview " + unrelated, ""},
+		{"before-activation", "itsaam", "@hatchpr preview", ""},
 	} {
 		t.Run(tc.repo, func(t *testing.T) {
 			fullName := "itsaam/" + tc.repo
 			closeDuringRead := make(chan time.Time, 1)
+			headChanged := make(chan struct{})
+			baseChanged := make(chan struct{})
+			reopenDuringLookup := make(chan struct{}, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/repos/" + fullName + "/pulls/42":
 					fmt.Fprintf(w, `{"state":"open","user":{"login":%q},"head":{"sha":%q,"ref":"test","repo":{"full_name":%q}}}`, tc.author, sha, fullName)
 				case "/graphql":
+					var request struct{ Query string }
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						t.Error(err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
 					select {
 					case closedAt := <-closeDuringRead:
 						ref := PreviewRef{Repo: fullName, PR: 42, SHA: sha, InstallationID: 123}
@@ -368,10 +384,31 @@ func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 					default:
 					}
 					events := "[]"
-					if tc.reopened {
+					if tc.repo == "reopened" {
 						events = `[{"createdAt":"2026-11-27T00:01:00Z"}]`
 					}
-					fmt.Fprintf(w, `{"data":{"repository":{"pullRequest":{"state":"OPEN","headRefName":"test","headRefOid":%q,"headRepository":{"nameWithOwner":%q},"timelineItems":{"nodes":%s}}}}}`, sha, fullName, events)
+					if strings.Contains(request.Query, "commits(last:") {
+						select {
+						case <-reopenDuringLookup:
+							events = `[{"createdAt":"2026-11-27T00:01:00Z"}]`
+						default:
+						}
+					}
+					head := sha
+					select {
+					case <-headChanged:
+						head = unrelated
+					default:
+					}
+					commits := fmt.Sprintf(`[{"commit":{"oid":%q}},{"commit":{"oid":%q}}]`, previous, sha)
+					select {
+					case <-baseChanged:
+						commits = fmt.Sprintf(`[{"commit":{"oid":%q}}]`, sha)
+					default:
+					}
+					fmt.Fprintf(w, `{"data":{"repository":{"pullRequest":{"state":"OPEN","headRefName":"test","headRefOid":%q,
+						"headRepository":{"nameWithOwner":%q},"timelineItems":{"nodes":%s},
+						"commits":{"nodes":%s,"pageInfo":{"hasPreviousPage":false}}}}}}`, head, fullName, events, commits)
 				case "/repos/" + fullName + "/issues/42/comments":
 					w.WriteHeader(http.StatusCreated)
 					io.WriteString(w, `{"id":123}`)
@@ -388,11 +425,15 @@ func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 			d.SetAppClient(app)
 			secret := []byte("testsecret")
 			h := githubWebhookHandler(d.pool, secret, d, app, parseAllowedOwners("itsaam"), "hatchpr", true)
+			createdAt := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
+			if tc.repo == "before-activation" {
+				createdAt = createdAt.AddDate(0, 0, -2)
+			}
 			body := fmt.Sprintf(`{
 				"action":"created","installation":{"id":123},"repository":{"full_name":%q},
 				"issue":{"number":42,"pull_request":{},"user":{"login":%q}},
-				"comment":{"id":%d,"body":%q,"created_at":"2026-11-27T00:00:00Z","user":{"login":"itsaam","type":"User"}}
-			}`, fullName, tc.author, 200+len(tc.repo), tc.command)
+				"comment":{"id":%d,"body":%q,"created_at":%q,"user":{"login":"itsaam","type":"User"}}
+			}`, fullName, tc.author, 200+i, tc.command, createdAt.Format(time.RFC3339))
 			req := httptest.NewRequest(http.MethodPost, "/api/github/webhook", strings.NewReader(body))
 			req.Header.Set(signatureHeader, signBody(secret, []byte(body)))
 			req.Header.Set(eventHeader, "issue_comment")
@@ -408,22 +449,64 @@ func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 			err := d.pool.QueryRow(ctx, `SELECT p.commit_sha, k.operation, k.id FROM previews p
 				JOIN kube_operations k USING (repo_full_name, pr_number)
 				WHERE p.repo_full_name=$1 AND p.pr_number=42`, fullName).Scan(&gotSHA, &operation, &operationID)
-			if tc.reopened {
+			if tc.wantSHA == "" {
 				if !errors.Is(err, pgx.ErrNoRows) {
-					t.Fatalf("older owner command survived reopening: SHA=%q operation=%q err=%v", gotSHA, operation, err)
+					t.Fatalf("ineligible owner command queued: SHA=%q operation=%q err=%v", gotSHA, operation, err)
 				}
 				return
 			}
-			if err != nil || gotSHA != sha || operation != "deploy" {
-				t.Fatalf("queued GitHub command = (%q, %q, %v), want a deploy for %s", gotSHA, operation, err, sha)
+			if err != nil || gotSHA != tc.wantSHA || operation != "deploy" {
+				t.Fatalf("queued GitHub command = (%q, %q, %v), want a deploy for %s", gotSHA, operation, err, tc.wantSHA)
 			}
-			if tc.repo != "solo" {
-				return
-			}
-			ref := PreviewRef{Repo: fullName, PR: 42, SHA: sha, InstallationID: 123}
+			ref := PreviewRef{Repo: fullName, PR: 42, SHA: tc.wantSHA, InstallationID: 123}
 			job := kubeOperation{id: operationID, ref: ref}
 			if _, err := d.ownerPreviewJobPullState(ctx, job); err != nil {
 				t.Fatalf("valid worker approval was rejected: %v", err)
+			}
+			if tc.repo == "previous" {
+				current := ref
+				current.SHA, current.Branch = sha, "test"
+				read := func(context.Context, PreviewRef) (*pullState, error) { return fixturePull(current, "open"), nil }
+				if queued, err := d.queueKubeObservedPullRequest(ctx, current, kubePullRedeploy, 900, sha, &createdAt, read); queued || !errors.Is(err, errOwnerApprovalTie) {
+					t.Fatalf("same-second command replaced approval: queued=%v, err=%v", queued, err)
+				}
+				reopenDuringLookup <- struct{}{}
+				if _, err := d.ownerPreviewJobPullState(ctx, job); !errors.Is(err, errStaleOwnerApproval) {
+					t.Fatalf("historical approval survived reopening during verification: %v", err)
+				}
+				close(baseChanged)
+				if _, err := d.ownerPreviewJobPullState(ctx, job); !errors.Is(err, errStaleOwnerApproval) {
+					t.Fatalf("historical approval survived a change to the PR commit list: %v", err)
+				}
+				close(headChanged)
+				if _, err := d.ownerPreviewJobPullState(ctx, job); !errors.Is(err, errStaleOwnerApproval) {
+					t.Fatalf("historical approval survived a head change: %v", err)
+				}
+				// Simulate the older binary replacing the operation without
+				// writing the selection columns introduced by this release.
+				if err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+					if _, err := tx.Exec(ctx, `UPDATE kube_pull_request_events SET head_sha=$3, owner_approved_at=$4
+						WHERE repo_full_name=$1 AND pr_number=$2`, current.Repo, current.PR, current.SHA, createdAt.Add(time.Minute)); err != nil {
+						return err
+					}
+					return queueKubePreviewTx(ctx, tx, current, true)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				var legacyID int64
+				if err := d.pool.QueryRow(ctx, `SELECT id FROM kube_operations WHERE repo_full_name=$1 AND pr_number=$2`,
+					current.Repo, current.PR).Scan(&legacyID); err != nil {
+					t.Fatal(err)
+				}
+				if _, head, err := d.ownerPreviewJobApproval(ctx, kubeOperation{id: legacyID, ref: current}); err != nil || head != current.SHA {
+					t.Fatalf("legacy approval = (%s, %v), want (%s, nil)", head, err, current.SHA)
+				}
+				if _, _, err := d.ownerPreviewJobApproval(ctx, kubeOperation{id: legacyID, ref: ref}); !errors.Is(err, errStaleOwnerApproval) {
+					t.Fatalf("legacy operation inherited a historical approval: %v", err)
+				}
+			}
+			if tc.repo != "solo" {
+				return
 			}
 			closeDuringRead <- time.Date(2026, 11, 27, 0, 0, 1, 0, time.UTC)
 			if _, err := d.ownerPreviewJobPullState(ctx, job); !errors.Is(err, errStaleOwnerApproval) {
@@ -454,7 +537,7 @@ func testOwnerCloseOrdering(t *testing.T, d *Deployer) {
 	}
 	assertCommand := func(id int64, at time.Time, want bool) {
 		t.Helper()
-		got, err := d.queueKubeObservedPullRequest(ctx, ref, kubePullRedeploy, id, true, &at, readOpen)
+		got, err := d.queueKubeObservedPullRequest(ctx, ref, kubePullRedeploy, id, ref.SHA, &at, readOpen)
 		if got != want || err != nil {
 			t.Fatalf("command %d queued=%v, err=%v, want %v", id, got, err, want)
 		}

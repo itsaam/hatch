@@ -14,6 +14,7 @@ var (
 	errAwaitingGitHub     = errors.New("GitHub pull request state does not match the delivery")
 	errSupersededDelivery = errors.New("a newer GitHub state superseded the delivery")
 	errStaleOwnerApproval = errors.New("pull request changed after the owner approval")
+	errOwnerApprovalTie   = errors.New("another command was approved in the same second")
 )
 
 type kubePullIntent uint8
@@ -38,11 +39,12 @@ func (d *Deployer) githubPullState(ctx context.Context, ref PreviewRef) (*pullSt
 }
 
 func (d *Deployer) queueKubePullRequest(ctx context.Context, ref PreviewRef, intent kubePullIntent, commentID int64, read pullStateReader) (bool, error) {
-	return d.queueKubeObservedPullRequest(ctx, ref, intent, commentID, false, nil, read)
+	return d.queueKubeObservedPullRequest(ctx, ref, intent, commentID, "", nil, read)
 }
 
-func (d *Deployer) queueKubeObservedPullRequest(ctx context.Context, ref PreviewRef, intent kubePullIntent, commentID int64, pinned bool, approvedAt *time.Time, read pullStateReader) (bool, error) {
+func (d *Deployer) queueKubeObservedPullRequest(ctx context.Context, ref PreviewRef, intent kubePullIntent, commentID int64, expectedHead string, approvedAt *time.Time, read pullStateReader) (bool, error) {
 	var queued bool
+	var rejected error
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		// GitHub webhook timestamps cannot order changes within one second.
 		// Serialize the fresh read and its queue write for this PR. No Kubernetes
@@ -55,6 +57,10 @@ func (d *Deployer) queueKubeObservedPullRequest(ctx context.Context, ref Preview
 			return err
 		}
 		pr, err := read(ctx, ref)
+		if errors.Is(err, errStaleOwnerApproval) && commentID != 0 {
+			rejected = errStaleOwnerApproval
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -78,12 +84,15 @@ func (d *Deployer) queueKubeObservedPullRequest(ctx context.Context, ref Preview
 			if intent == kubePullChanged && pr.Head.SHA != ref.SHA {
 				return errAwaitingGitHub
 			}
-			if pinned && pr.Head.SHA != ref.SHA {
-				// This command observed a different head. Record it without
-				// scheduling a build, so a redelivery cannot build the new head.
+			if expectedHead != "" && pr.Head.SHA != expectedHead {
+				// Commit the command record so a redelivery cannot select a new head.
+				rejected = errStaleOwnerApproval
 				return nil
 			}
-			ref.SHA, ref.Branch = pr.Head.SHA, pr.Head.Ref
+			if expectedHead == "" {
+				ref.SHA = pr.Head.SHA
+			}
+			ref.Branch = pr.Head.Ref
 		}
 
 		tag, err := tx.Exec(ctx, `INSERT INTO kube_pull_request_events AS previous
@@ -99,19 +108,48 @@ func (d *Deployer) queueKubeObservedPullRequest(ctx context.Context, ref Preview
 			    owner_approved_at=COALESCE(EXCLUDED.owner_approved_at, previous.owner_approved_at)
 			WHERE ($6::timestamptz IS NULL OR
 			      ((previous.last_closed_at IS NULL OR previous.last_closed_at < $6)
-			   AND (previous.owner_approved_at IS NULL OR previous.owner_approved_at <= $6)))
+			   AND (previous.owner_approved_at IS NULL OR previous.owner_approved_at < $6)))
 			  AND (previous.closed IS DISTINCT FROM EXCLUDED.closed
 			    OR previous.head_sha IS DISTINCT FROM EXCLUDED.head_sha
 			    OR $5::boolean)`, ref.Repo, ref.PR, pr.Head.SHA, closed, intent == kubePullRedeploy && !closed, approvedAt)
-		if err != nil || tag.RowsAffected() == 0 {
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			if approvedAt != nil {
+				var sameSecond bool
+				err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM kube_pull_request_events
+					WHERE repo_full_name=$1 AND pr_number=$2 AND owner_approved_at=$3
+					  AND (last_closed_at IS NULL OR last_closed_at < $3)
+					  AND NOT EXISTS (SELECT 1 FROM kube_github_deliveries
+					      WHERE lower(repo_full_name)=lower($1) AND pr_number=$2 AND closed
+					        AND source_updated_at >= $3))`, ref.Repo, ref.PR, approvedAt).Scan(&sameSecond)
+				if err != nil {
+					return err
+				}
+				if sameSecond {
+					rejected = errOwnerApprovalTie
+				}
+			}
+			return nil
 		}
 		if err := queueKubePreviewTx(ctx, tx, ref, !closed); err != nil {
 			return err
 		}
+		if approvedAt != nil {
+			// A replacement always gets a new id, including writes by versions
+			// that do not know about the selected commit columns.
+			if _, err := tx.Exec(ctx, `UPDATE kube_operations SET owner_selection_id=id, owner_selection_sha=$3
+				WHERE repo_full_name=$1 AND pr_number=$2`, ref.Repo, ref.PR, ref.SHA); err != nil {
+				return err
+			}
+		}
 		queued = !closed
 		return nil
 	})
+	if err == nil && rejected != nil {
+		return false, rejected
+	}
 	return queued && err == nil, err
 }
 

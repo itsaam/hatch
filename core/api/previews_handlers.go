@@ -382,7 +382,7 @@ func previewLogsStreamHandler(pool *pgxpool.Pool, deployer *Deployer) http.Handl
 func previewRedeployHandler(pool *pgxpool.Pool, deployer *Deployer) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if deployer.previewOwnerOnly {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "preview requires a pinned GitHub command from the repository owner"})
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "preview requires a GitHub comment command from the repository owner"})
 			return
 		}
 		repo, pr, ok := parsePreviewPath(w, r)
