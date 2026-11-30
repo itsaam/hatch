@@ -183,7 +183,7 @@ func handleIssueCommentEvent(w http.ResponseWriter, r *http.Request, body []byte
 		}
 		if requestedSHA != "" && requestedSHA != pr.Head.SHA {
 			ref.SHA = requestedSHA
-			contains, err := app.pullRequestContainsCommit(ctx, ref, pr.Head.SHA)
+			contains, err := app.pullRequestContainsCommit(ctx, ref, pr.Head.SHA, time.Time{})
 			if errors.Is(err, errStaleOwnerApproval) {
 				_, _ = app.CommentPR(ctx, ev.Installation.ID, owner, repo, ev.Issue.Number, commentPreviewChanged)
 				writeOK(w)

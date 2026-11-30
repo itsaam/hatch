@@ -65,7 +65,7 @@ func TestPullRequestContainsCommit(t *testing.T) {
 			app.baseURL = server.URL
 			app.tokens[123] = cachedToken{token: "test-token", expiresAt: time.Now().Add(time.Hour)}
 			ref := PreviewRef{Repo: "itsaam/demo", PR: 42, SHA: selected, InstallationID: 123}
-			got, err := app.pullRequestContainsCommit(context.Background(), ref, head)
+			got, err := app.pullRequestContainsCommit(context.Background(), ref, head, time.Time{})
 			if got != tc.want || !errors.Is(err, tc.wantErr) {
 				t.Fatalf("contains commit = (%v, %v), want (%v, %v)", got, err, tc.want, tc.wantErr)
 			}

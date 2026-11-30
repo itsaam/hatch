@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -360,11 +361,18 @@ func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 			closeDuringRead := make(chan time.Time, 1)
 			headChanged := make(chan struct{})
 			baseChanged := make(chan struct{})
+			reopenDuringLookup := make(chan struct{}, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/repos/" + fullName + "/pulls/42":
 					fmt.Fprintf(w, `{"state":"open","user":{"login":%q},"head":{"sha":%q,"ref":"test","repo":{"full_name":%q}}}`, tc.author, sha, fullName)
 				case "/graphql":
+					var request struct{ Query string }
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						t.Error(err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
 					select {
 					case closedAt := <-closeDuringRead:
 						ref := PreviewRef{Repo: fullName, PR: 42, SHA: sha, InstallationID: 123}
@@ -378,6 +386,13 @@ func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 					events := "[]"
 					if tc.repo == "reopened" {
 						events = `[{"createdAt":"2026-11-27T00:01:00Z"}]`
+					}
+					if strings.Contains(request.Query, "commits(last:") {
+						select {
+						case <-reopenDuringLookup:
+							events = `[{"createdAt":"2026-11-27T00:01:00Z"}]`
+						default:
+						}
 					}
 					head := sha
 					select {
@@ -454,6 +469,10 @@ func testOwnerWebhookEnqueue(t *testing.T, d *Deployer) {
 				read := func(context.Context, PreviewRef) (*pullState, error) { return fixturePull(current, "open"), nil }
 				if queued, err := d.queueKubeObservedPullRequest(ctx, current, kubePullRedeploy, 900, sha, &createdAt, read); queued || !errors.Is(err, errOwnerApprovalTie) {
 					t.Fatalf("same-second command replaced approval: queued=%v, err=%v", queued, err)
+				}
+				reopenDuringLookup <- struct{}{}
+				if _, err := d.ownerPreviewJobPullState(ctx, job); !errors.Is(err, errStaleOwnerApproval) {
+					t.Fatalf("historical approval survived reopening during verification: %v", err)
 				}
 				close(baseChanged)
 				if _, err := d.ownerPreviewJobPullState(ctx, job); !errors.Is(err, errStaleOwnerApproval) {

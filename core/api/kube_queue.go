@@ -319,7 +319,7 @@ func (d *Deployer) ownerPreviewJobPullState(ctx context.Context, job kubeOperati
 	}
 	if job.ref.SHA != head {
 		// The base can change the commit list even when the head has not moved.
-		contains, err := d.app.pullRequestContainsCommit(ctx, job.ref, head)
+		contains, err := d.app.pullRequestContainsCommit(ctx, job.ref, head, approvedAt)
 		if err != nil {
 			return nil, err
 		}

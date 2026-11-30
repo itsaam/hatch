@@ -405,6 +405,22 @@ func (c *AppClient) queryGraphQL(ctx context.Context, installationID int64, quer
 	return nil
 }
 
+type pullRequestTimeline struct {
+	Nodes []struct{ CreatedAt time.Time }
+}
+
+func (t *pullRequestTimeline) checkApproval(approvedAt time.Time) error {
+	if t == nil || t.Nodes == nil {
+		return errors.New("GitHub returned incomplete pull request lifecycle")
+	}
+	for _, event := range t.Nodes {
+		if event.CreatedAt.IsZero() || !approvedAt.After(event.CreatedAt) {
+			return errStaleOwnerApproval
+		}
+	}
+	return nil
+}
+
 func (c *AppClient) ownerPreviewPullState(ctx context.Context, ref PreviewRef, approvedAt time.Time) (*pullState, error) {
 	owner, repo, ok := splitRepo(ref.Repo)
 	if !ok || ref.PR <= 0 || approvedAt.IsZero() {
@@ -425,9 +441,7 @@ func (c *AppClient) ownerPreviewPullState(ctx context.Context, ref PreviewRef, a
 			PullRequest *struct {
 				State, HeadRefName, HeadRefOid string
 				HeadRepository                 struct{ NameWithOwner string }
-				TimelineItems                  *struct {
-					Nodes []struct{ CreatedAt time.Time }
-				}
+				TimelineItems                  *pullRequestTimeline
 			}
 		}
 	}
@@ -436,16 +450,14 @@ func (c *AppClient) ownerPreviewPullState(ctx context.Context, ref PreviewRef, a
 		return nil, err
 	}
 	pr := result.Repository.PullRequest
-	if pr == nil || pr.TimelineItems == nil || pr.TimelineItems.Nodes == nil {
+	if pr == nil {
 		return nil, errors.New("GitHub returned incomplete pull request lifecycle")
 	}
 	if pr.State != "OPEN" || !strings.EqualFold(pr.HeadRepository.NameWithOwner, ref.Repo) || pr.HeadRefOid != ref.SHA {
 		return nil, errStaleOwnerApproval
 	}
-	for _, event := range pr.TimelineItems.Nodes {
-		if event.CreatedAt.IsZero() || !approvedAt.After(event.CreatedAt) {
-			return nil, errStaleOwnerApproval
-		}
+	if err := pr.TimelineItems.checkApproval(approvedAt); err != nil {
+		return nil, err
 	}
 	state := &pullState{State: "open"}
 	state.Head.SHA, state.Head.Ref, state.Head.Repo.FullName = pr.HeadRefOid, pr.HeadRefName, pr.HeadRepository.NameWithOwner
