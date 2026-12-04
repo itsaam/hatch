@@ -1,0 +1,44 @@
+name: Bug report
+description: Report a Hatch behavior that is broken or unexpected.
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Hatch version or commit
+      description: Give the release tag, image tag or commit you are using. If you cannot identify it, say so.
+      placeholder: v0.2.1
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Where did this happen?
+      options:
+        - Docker Compose
+        - Kubernetes
+        - Hatch CLI
+        - Other or unknown
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the relevant command or configuration and the smallest setup that shows the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Remove secrets and private information before sharing.

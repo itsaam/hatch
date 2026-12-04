@@ -79,7 +79,7 @@ syntax directive to use the built-in frontend if it supports your Dockerfile.
 these secret mounts need to be adapted before they can run on Kubernetes.
 Set up retention in the preview registry for pushed image tags and cached layers.
 
-## Public HTTPS without Dokploy
+## Public HTTPS
 
 Use an ingress controller or an external edge that routes the landing host,
 API host and wildcard preview domain. For Cloudflare Tunnel, run a dedicated
@@ -90,8 +90,12 @@ system Ingress TLS block and leave `HATCH_KUBE_TLS_SECRET` empty, then configure
 the cluster ingress HTTP entrypoint accordingly. Confirm wildcard DNS and edge
 certificate coverage before using a test hostname. See [Cloudflare Tunnel routing](https://developers.cloudflare.com/tunnel/concepts/routing/).
 
-The [Sunny overlay](overlays/sunny/) enables `HATCH_PREVIEW_OWNER_ONLY`.
-Only the GitHub repository owner can run preview commands. Comment
+## Owner-only previews
+
+Enable `HATCH_PREVIEW_OWNER_ONLY=true` only on instances that serve personal
+GitHub repositories. This setting restricts preview commands to each repository's
+owner. Leave it disabled if the instance serves any organization-owned
+repositories. Comment
 `@hatchpr preview` to build the current PR head, or
 `@hatchpr preview <full-commit-sha>` to select an earlier commit from the PR.
 Hatch pins the selected commit and checks the PR head again before building and
@@ -100,18 +104,6 @@ current head before the comment. If the head changed or was still unknown,
 review the latest commit and post `@hatchpr preview` again. Pending owner builds
 queued before this verification was introduced need a fresh command after
 upgrading. Closing the PR removes its preview. Reopening requires a new command.
-
-Sunny uses `hatchpr.dev` and `api.hatchpr.dev` with the
-`traefik-kubernetes` ingress class. It expects HTTPS at Cloudflare and
-HTTP from the connector to Traefik; route `www.hatchpr.dev` to the canonical site
-with a redirect at the edge. Before syncing, set the real builder address and
-server name through `hatch-api-env`, configure the registry credentials, and
-pin the published images by digest in the GitOps configuration. Check the
-webhook, public TLS and preview lifecycle before moving the production DNS.
-The overlay restricts access to the API pods to Traefik and trusts Forwarded
-For hops from Sunny's current pod subnet and Cloudflare connector. Update the
-trusted ranges when adding ingress nodes or replacing the connector. Verify
-per-client request limits through the ingress before cutover.
 
 ## Provision credentials
 

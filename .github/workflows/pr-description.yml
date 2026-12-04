@@ -1,0 +1,78 @@
+name: Pull request description
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: pr-description-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  description:
+    name: PR description
+    runs-on: ubuntu-latest
+    steps:
+      # Run the base branch's policy without checking out or executing anything from the PR.
+      - name: Require Summary and Validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+          import re
+          from html.parser import HTMLParser
+          from urllib.request import Request, urlopen
+
+
+          class Description(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.heading = ""
+                  self.heading_text = ""
+                  self.section = ""
+                  self.filled = set()
+
+              def handle_starttag(self, tag, attrs):
+                  if re.fullmatch(r"h[1-6]", tag):
+                      self.heading = tag
+                      self.heading_text = ""
+
+              def handle_endtag(self, tag):
+                  if tag == self.heading:
+                      if tag in {"h1", "h2"}:
+                          self.section = self.heading_text.strip().casefold() if tag == "h2" else ""
+                      self.heading = ""
+
+              def handle_data(self, data):
+                  if self.heading:
+                      self.heading_text += data
+                  elif self.section and re.search(r"[^\W_]", data):
+                      self.filled.add(self.section)
+
+
+          url = f'{os.environ["GITHUB_API_URL"]}/repos/{os.environ["GITHUB_REPOSITORY"]}/pulls/{int(os.environ["PR_NUMBER"])}'
+          request = Request(url, headers={
+              "Accept": "application/vnd.github.html+json",
+              "Authorization": f'Bearer {os.environ["GH_TOKEN"]}',
+          })
+          with urlopen(request, timeout=30) as response:
+              pr = json.load(response)
+
+          user = pr["user"]
+          if user["type"] == "Bot" and user["login"] == "dependabot[bot]":
+              raise SystemExit(0)
+
+          description = Description()
+          description.feed(pr["body_html"] or "")
+          description.close()
+          missing = [f"## {name}" for name in ("Summary", "Validation") if name.casefold() not in description.filled]
+          if missing:
+              raise SystemExit("::error::Add content under these PR description headings: " + ", ".join(missing))
+          PYTHON
