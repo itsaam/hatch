@@ -34,7 +34,7 @@ The [Node and PostgreSQL demo](https://github.com/itsaam/hatch-demo-node) shows 
 
 In a K3s deployment with GitHub Container Registry, Hatch queues preview requests in PostgreSQL, builds images with remote BuildKit, and starts the app and its services in an isolated namespace. Hatch posts the preview link in the PR and cleans up the environment when the PR closes.
 
-![K3s preview lifecycle from GitHub pull request through BuildKit, the image registry, and preview cleanup](assets/k3s-preview-lifecycle.png)
+![K3s preview lifecycle from GitHub pull request through a separate BuildKit server, the image registry, and preview cleanup](assets/k3s-preview-lifecycle.png)
 
 ## Deploy Hatch
 
