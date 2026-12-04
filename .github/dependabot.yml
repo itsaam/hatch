@@ -1,0 +1,41 @@
+version: 2
+
+updates:
+  - package-ecosystem: gomod
+    directories:
+      - /cli
+      - /core/api
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+
+  - package-ecosystem: npm
+    directory: /landing
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+
+  - package-ecosystem: docker
+    directories:
+      - /core/api
+      - /landing
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    # PostgreSQL major upgrades require a data migration.
+    ignore:
+      - dependency-name: postgres
+        update-types:
+          - version-update:semver-major
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
