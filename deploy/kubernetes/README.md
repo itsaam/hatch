@@ -92,9 +92,10 @@ certificate coverage before using a test hostname. See [Cloudflare Tunnel routin
 
 ## Owner-only previews
 
-Set `HATCH_PREVIEW_OWNER_ONLY=true` for repositories owned by a personal
-GitHub account to restrict preview commands to that account. Leave this option
-disabled for organization-owned repositories. Comment
+Enable `HATCH_PREVIEW_OWNER_ONLY=true` only on instances that serve personal
+GitHub repositories. This setting restricts preview commands to each repository's
+owner. Leave it disabled if the instance serves any organization-owned
+repositories. Comment
 `@hatchpr preview` to build the current PR head, or
 `@hatchpr preview <full-commit-sha>` to select an earlier commit from the PR.
 Hatch pins the selected commit and checks the PR head again before building and
