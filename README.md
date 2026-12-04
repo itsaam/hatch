@@ -30,6 +30,12 @@ The command builds the current PR head. To build an earlier commit from that PR,
 
 The [Node and PostgreSQL demo](https://github.com/itsaam/hatch-demo-node) shows a multi-service configuration. The [CLI](cli/README.md) can generate a starting configuration for your repository.
 
+## How previews work
+
+In a K3s deployment with GitHub Container Registry, Hatch queues preview requests in PostgreSQL, builds images with remote BuildKit, and starts the app and its services in an isolated namespace. Hatch posts the preview link in the PR and cleans up the environment when the PR closes.
+
+![K3s preview lifecycle from GitHub pull request through BuildKit, the image registry, and preview cleanup](assets/k3s-preview-lifecycle.png)
+
 ## Deploy Hatch
 
 - [Kubernetes and Argo CD](deploy/kubernetes/README.md) for a remote builder, registry and isolated preview namespaces.
