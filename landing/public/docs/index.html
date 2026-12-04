@@ -115,7 +115,7 @@ services:
       <li>Wait for Hatch to post the preview link. Comment again after pushing a commit to update the preview. Closing the PR removes the preview.</li>
     </ol>
 
-    <p>On an owner-only instance like Sunny, the repository owner runs the preview command. See <a href="#previews">preview triggers</a>.</p>
+    <p>On an owner-only instance, the repository owner runs the preview command. See <a href="#previews">preview triggers</a>.</p>
 
     <h3 id="github-app">GitHub App permissions</h3>
     <p>For a self-hosted GitHub App, give the app read access to Contents and Pull requests, and read and write access to Issues so it can post and update PR comments. Subscribe to <code>pull_request</code> and <code>issue_comment</code> and use <code>/api/github/webhook</code> on your Hatch API. See <a href="https://docs.github.com/en/webhooks/webhook-events-and-payloads#issue_comment">GitHub's webhook reference</a>.</p>
