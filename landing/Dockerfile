@@ -1,9 +1,9 @@
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /src
 ARG VITE_API_URL=https://api.hatchpr.dev
 ENV VITE_API_URL=$VITE_API_URL
 COPY package.json package-lock.json ./
-RUN npm ci --legacy-peer-deps
+RUN npm ci
 COPY . .
 RUN npm run build
 
