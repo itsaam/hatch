@@ -9,6 +9,7 @@ function loadDashboard(api, fetch) {
   const timers = new Map();
   let nextTimer = 0;
   let now = 0;
+  let renders = 0;
   const context = vm.createContext({
     window: { HATCH_API_BASE: 'https://api.example.test' },
     document: { addEventListener() {} },
@@ -25,11 +26,11 @@ function loadDashboard(api, fetch) {
   const script = html.split('<script>')[1].split('// boot')[0];
   vm.runInContext(script, context);
   if (api) context.api = api;
-  context.render = () => {};
+  context.render = () => { renders++; };
   context.showToast = () => {};
   context.h = (tag, attrs, ...children) => ({ tag, attrs, children: children.flat() });
   return {
-    ...vm.runInContext('({ state, loadSecrets, actionDeleteSecret, loadPreviews, actionStop, startPreviewsPolling, viewLogin })', context),
+    ...vm.runInContext('({ state, loadSecrets, actionDeleteSecret, loadPreviews, actionStop, startPreviewsPolling, viewLogin, viewPreviews })', context),
     nextPoll() {
       const [id, timer] = timers.entries().next().value;
       timers.delete(id);
@@ -37,6 +38,7 @@ function loadDashboard(api, fetch) {
       return timer.run();
     },
     timings: () => Array.from(timers.values(), timer => timer.delay),
+    renders: () => renders,
   };
 }
 
@@ -189,4 +191,68 @@ test('sign-in explains a rate limit without reporting an invalid admin token', a
 
   assert.match(form.children.find(node => node.tag === 'p').textContent, /Too many requests/);
   assert.equal(app.state.token, '');
+});
+
+test('the first list requested after delete reconciles a superseded removal', async () => {
+  let respond;
+  let queued = false;
+  const app = loadDashboard((path, opts) => {
+    if (opts?.method === 'DELETE') return Promise.resolve({ queued: true });
+    if (!respond) return new Promise(resolve => { respond = resolve; });
+    return Promise.resolve([{ ...preview, removal_pending: queued }]);
+  });
+  app.state.token = 'test-token';
+  app.state.previews = [{ ...preview, removal_pending: false }];
+
+  const oldList = app.loadPreviews();
+  app.actionStop(preview);
+  await app.state.modal.onConfirm();
+  respond([{ ...preview, removal_pending: false }]);
+  await oldList;
+  assert.ok(app.state.previewRemovals.has(previewID));
+
+  queued = true;
+  await app.nextPoll();
+  assert.equal(app.state.previewRemovals.has(previewID), false);
+  assert.match(JSON.stringify(app.viewPreviews()), /Removing…/);
+
+  queued = false;
+  await app.nextPoll();
+  assert.doesNotMatch(JSON.stringify(app.viewPreviews()), /Removing…/);
+});
+
+test('quiet rate limits stay visible alongside the cached previews', async () => {
+  const app = loadDashboard(null, async () => ({ status: 429 }));
+  app.state.token = 'test-token';
+  app.state.previews = [preview];
+
+  await app.loadPreviews({ quiet: true });
+  const view = JSON.stringify(app.viewPreviews());
+  assert.match(view, /Too many requests/);
+  assert.match(view, /owner\/repo/);
+  assert.equal(app.state.token, 'test-token');
+});
+
+test('manual refresh joining a poll receives error feedback', async () => {
+  let respond;
+  const app = loadDashboard(null, () => new Promise(resolve => { respond = resolve; }));
+  app.state.token = 'test-token';
+  app.state.previews = [preview];
+
+  const poll = app.loadPreviews({ quiet: true });
+  assert.equal(app.loadPreviews(), poll);
+  respond({ status: 503, ok: false, json: async () => ({}) });
+  await poll;
+
+  assert.equal(app.state.previewsErr, 'HTTP 503');
+  assert.equal(app.state.previews.length, 1);
+});
+
+test('a change limited to updated_at still redraws the table', async () => {
+  const app = loadDashboard(async () => [{ ...preview, updated_at: '2026-12-04T13:50:00Z' }]);
+  app.state.token = 'test-token';
+  app.state.previews = [{ ...preview, updated_at: '2026-12-04T13:40:00Z' }];
+
+  await app.loadPreviews({ quiet: true });
+  assert.equal(app.renders(), 1);
 });
