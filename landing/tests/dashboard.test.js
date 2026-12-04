@@ -28,7 +28,13 @@ function loadDashboard(api, fetch) {
   if (api) context.api = api;
   context.render = () => { renders++; };
   context.showToast = () => {};
-  context.h = (tag, attrs, ...children) => ({ tag, attrs, children: children.flat() });
+  context.h = (tag, attrs, ...children) => {
+    const nodes = children.flat().filter(node => node != null && node !== false);
+    if (nodes.some(node => !['object', 'string'].includes(typeof node))) {
+      throw new TypeError('Expected a node or text child');
+    }
+    return { tag, attrs, children: nodes };
+  };
   return {
     ...vm.runInContext('({ state, loadSecrets, actionDeleteSecret, loadPreviews, actionStop, startPreviewsPolling, viewLogin, viewPreviews })', context),
     nextPoll() {
@@ -231,6 +237,16 @@ test('quiet rate limits stay visible alongside the cached previews', async () =>
   assert.match(view, /Too many requests/);
   assert.match(view, /owner\/repo/);
   assert.equal(app.state.token, 'test-token');
+});
+
+test('a rate limit renders the error state when there are no cached previews', async () => {
+  const app = loadDashboard(null, async () => ({ status: 429 }));
+  app.state.token = 'test-token';
+  app.state.previews = [];
+
+  await app.loadPreviews({ quiet: true });
+
+  assert.match(JSON.stringify(app.viewPreviews()), /Too many requests/);
 });
 
 test('manual refresh joining a poll receives error feedback', async () => {

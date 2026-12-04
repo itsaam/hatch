@@ -910,7 +910,7 @@ function viewPreviews() {
         },
       }),
     ),
-    state.previewsErr && previews?.length && h('p', { class: 'meta', role: 'status' }, state.previewsErr),
+    state.previewsErr && previews?.length > 0 && h('p', { class: 'meta', role: 'status' }, state.previewsErr),
     body,
   );
 }
