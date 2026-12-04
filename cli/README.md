@@ -17,6 +17,9 @@ curl -fsSL https://hatchpr.dev/install.sh | sh
 ```
 
 ### From source with Go
+
+Use Go 1.26 or newer.
+
 ```bash
 git clone https://github.com/itsaam/hatch && cd hatch/cli && go build -o hatch .
 ```

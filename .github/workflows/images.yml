@@ -238,14 +238,24 @@ jobs:
           done
           docker logs hatch-import-proxy-smoke
           exit 1
-      - name: Verify the dashboard uses the configured API
+      - name: Verify the landing renders and the dashboard uses the configured API
         id: landing-smoke
         if: matrix.workload == 'landing'
         run: |
-          container=$(docker run -d -e HATCH_PUBLIC_API_URL=https://api.hatch.example hatch-landing:test)
+          container=$(docker run -d --publish 127.0.0.1::80 -e HATCH_PUBLIC_API_URL=https://api.hatch.example hatch-landing:test)
           trap 'docker rm -f "$container"' EXIT
+          scratch=$(mktemp -d)
+          address=$(docker port "$container" 80/tcp)
           for _ in $(seq 1 20); do
             if docker exec "$container" wget -qO- http://127.0.0.1/app/ | grep -F '<meta name="hatch-api-base" content="https://api.hatch.example">'; then
+              if ! timeout 30s google-chrome --headless --disable-gpu --disable-background-networking \
+                --user-data-dir="$scratch/chrome" --virtual-time-budget=5000 --dump-dom "http://$address/" \
+                > "$scratch/landing.html" 2> "$scratch/chrome.log" ||
+                ! grep -Fq 'id="headline"' "$scratch/landing.html"; then
+                cat "$scratch/chrome.log"
+                echo 'The React landing did not render its headline.'
+                exit 1
+              fi
               echo "verified=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
