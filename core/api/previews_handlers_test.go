@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -82,10 +84,10 @@ func TestParsePreviewPath_Rejects(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name           string
-		owner, repo    string
-		pr             string
-		wantStatus     int
+		name        string
+		owner, repo string
+		pr          string
+		wantStatus  int
 	}{
 		{"bad owner slash", "bad/owner", "repo", "1", http.StatusBadRequest},
 		{"bad repo quote", "owner", `r"epo`, "1", http.StatusBadRequest},
@@ -121,6 +123,44 @@ func TestParsePreviewPath_Rejects(t *testing.T) {
 
 // --- Route-level auth check (confirms requireAdminToken is wired) ----------
 
+func TestListPreviewsShowsPendingRemoval(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	pool := newTestPostgresPool(t, ctx)
+	exec := func(query string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(migrationPreviews)
+	exec(migrationPreviewsComment)
+	exec(migrationKubeOperations)
+	exec(`INSERT INTO previews (repo_full_name, pr_number, branch, commit_sha, status)
+		VALUES ('owner/repo', 37, 'test', 'test-commit', 'closed')`)
+	exec(`INSERT INTO kube_operations (repo_full_name, pr_number, operation)
+		VALUES ('owner/repo', 37, 'delete')`)
+
+	check := func(want bool) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		listPreviewsHandler(pool).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/previews", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+		}
+		var rows []previewListItem
+		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].RemovalPending != want {
+			t.Fatalf("previews = %+v, want one preview with removal_pending = %t", rows, want)
+		}
+	}
+	check(true)
+	exec(`UPDATE kube_operations SET operation = 'close' WHERE repo_full_name = 'owner/repo' AND pr_number = 37`)
+	check(false)
+}
+
 func TestPreviewsRoutes_Unauthorized(t *testing.T) {
 	// Not parallel: t.Setenv.
 	t.Setenv("HATCH_ADMIN_TOKEN", "sekret")
@@ -154,4 +194,3 @@ func TestPreviewsRoutes_Unauthorized(t *testing.T) {
 		})
 	}
 }
-

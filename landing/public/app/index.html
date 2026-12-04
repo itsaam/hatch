@@ -46,6 +46,8 @@ const state = {
   search: '',             // free-text filter on repo / branch / PR
   previews: null,         // null = loading, [] = loaded
   previewsErr: null,
+  previewRemovals: new Map(),
+  previewRetryUntil: 0,
   secrets: null,
   secretsErr: null,
   secretsRepo: '',
@@ -54,6 +56,8 @@ const state = {
 };
 
 // ---------- api ----------
+const rateLimitMessage = 'Too many requests. Wait a minute and try again.';
+
 async function api(path, opts = {}) {
   const headers = {
     'Content-Type': 'application/json',
@@ -70,6 +74,13 @@ async function api(path, opts = {}) {
       render();
     }
     throw new Error('unauthorized');
+  }
+
+  if (res.status === 429) {
+    if (token === state.token && path.startsWith('/api/previews')) {
+      state.previewRetryUntil = Date.now() + 60_000;
+    }
+    throw Object.assign(new Error(rateLimitMessage), { status: 429 });
   }
 
   if (!res.ok) {
@@ -134,64 +145,87 @@ function svgIcon(name) {
 }
 
 // ---------- data loaders ----------
-async function loadPreviews() {
-  state.previews = null;
-  state.previewsErr = null;
-  render();
-  try {
-    const data = await api('/api/previews');
-    state.previews = Array.isArray(data) ? data : (data.previews || []);
-  } catch (e) {
-    if (e.message !== 'unauthorized') {
-      state.previewsErr = e.message;
-      state.previews = [];
-    }
-  }
-  render();
+let previewListRequest = null;
+let previewListGeneration = 0;
+
+function previewKey(p) {
+  return `${p.repo_full_name}#${p.pr_number}`;
 }
 
-// softRefreshPreviews fetches the list without wiping state.previews first,
-// so the UI doesn't flash a "loading..." placeholder on each tick. Used by
-// the background poller (see startPreviewsPolling).
-async function softRefreshPreviews() {
-  if (!state.token || state.view !== 'previews') return;
-  try {
-    const data = await api('/api/previews');
-    const next = Array.isArray(data) ? data : (data.previews || []);
-    // Cheap change detection: re-render only when status/url actually moved.
-    const prev = state.previews || [];
-    const sig = (arr) => arr.map(p => `${p.repo_full_name}#${p.pr_number}:${p.status}:${p.url || ''}`).join('|');
-    if (sig(next) !== sig(prev)) {
-      state.previews = next;
+function previewRemoving(p) {
+  return p.removal_pending || state.previewRemovals.has(previewKey(p));
+}
+
+function applyPreviews(data, generation) {
+  const next = Array.isArray(data) ? data : (data.previews || []);
+  const signature = (list) => JSON.stringify(list.map(p => [
+    previewKey(p), p.status, p.url, p.commit_sha, p.branch, p.updated_at, p.created_at, p.removal_pending,
+  ]));
+  const pendingBefore = state.previewRemovals.size;
+  const remaining = new Map(next.map(p => [previewKey(p), p]));
+  for (const [key, request] of state.previewRemovals) {
+    const row = remaining.get(key);
+    // Let a post-confirmation GET hand off to the server's removal state.
+    const serverConfirmed = request.confirmedAfter !== undefined
+      && generation > request.confirmedAfter && typeof row?.removal_pending === 'boolean';
+    if (!row || row.commit_sha !== request.commitSha || serverConfirmed) state.previewRemovals.delete(key);
+  }
+  const changed = state.previews === null || state.previewsErr || signature(next) !== signature(state.previews)
+    || state.previewRemovals.size !== pendingBefore;
+  state.previews = next;
+  state.previewsErr = null;
+  if (changed) render();
+}
+
+function loadPreviews({ quiet = false } = {}) {
+  const token = state.token;
+  if (!token || state.view !== 'previews') return;
+  if (Date.now() < state.previewRetryUntil) {
+    if (!quiet && state.previewsErr !== rateLimitMessage) {
+      state.previewsErr = rateLimitMessage;
+      state.previews ??= [];
       render();
     }
-  } catch (e) {
-    // Silent — manual refresh will surface any persistent error.
+    return;
   }
+  if (previewListRequest?.token === token) {
+    if (!quiet) previewListRequest.quiet = false;
+    return previewListRequest.promise;
+  }
+
+  const request = { token, quiet, generation: ++previewListGeneration };
+  previewListRequest = request;
+  request.promise = (async () => {
+    try {
+      const data = await api('/api/previews');
+      if (previewListRequest === request && state.token === token) applyPreviews(data, request.generation);
+    } catch (e) {
+      if (previewListRequest === request && state.token === token
+        && (!request.quiet || e.status === 429 || state.previews === null)) {
+        state.previewsErr = e.message;
+        state.previews ??= [];
+        render();
+      }
+    } finally {
+      if (previewListRequest === request) previewListRequest = null;
+    }
+  })();
+  return request.promise;
 }
 
-// Start a background poller that keeps the previews list fresh while the
-// user watches a build go from building → running. Cadence adapts: short
-// interval when anything is transitioning, long when idle. Paused when the
-// tab is hidden (saves bandwidth and avoids server chatter for nothing).
-function startPreviewsPolling() {
-  if (state._previewsPoller) return;
-  const tick = () => {
-    if (document.hidden) return;
-    softRefreshPreviews();
-  };
-  const pickInterval = () => {
-    const ps = state.previews || [];
-    const hasTransitional = ps.some(p => p.status === 'building' || p.status === 'pending');
-    return hasTransitional ? 2500 : 15000;
-  };
-  const schedule = () => {
-    state._previewsPoller = setTimeout(async () => {
-      await tick();
-      schedule();
-    }, pickInterval());
-  };
-  schedule();
+// Wait for each list request before scheduling the next poll.
+function startPreviewsPolling({ reschedule = false } = {}) {
+  if (!state.token || (state._previewsPoller && !reschedule)) return;
+  if (state._previewsPoller) clearTimeout(state._previewsPoller);
+
+  const active = state.previewRemovals.size > 0
+    || (state.previews || []).some(p => p.status === 'building' || p.status === 'pending' || p.removal_pending);
+  const delay = Math.max(active ? 5000 : 15000, state.previewRetryUntil - Date.now());
+  state._previewsPoller = setTimeout(async () => {
+    state._previewsPoller = null;
+    if (!document.hidden) await loadPreviews({ quiet: true });
+    startPreviewsPolling();
+  }, delay);
 }
 
 // Live "time ago" ticker: rewrites the textContent of every .when[data-iso]
@@ -489,24 +523,23 @@ function actionStop(p) {
     message: `Stop ${p.repo_full_name} #${p.pr_number}?\n\nThe preview and its temporary data will be removed.`,
     danger: true,
     onConfirm: async () => {
-      // Optimistic update: retire la row tout de suite.
-      const snapshot = state.previews ? [...state.previews] : null;
-      if (state.previews) {
-        state.previews = state.previews.filter(x =>
-          !(x.repo_full_name === p.repo_full_name && x.pr_number === p.pr_number)
-        );
-        render();
-      }
+      const key = previewKey(p);
+      if (previewRemoving(p)) return;
+      const request = { commitSha: p.commit_sha };
+      state.previewRemovals.set(key, request);
+      render();
       try {
-        const result = await api(`/api/previews/${encodeURIComponent(p.repo_full_name.split('/')[0])}/${encodeURIComponent(p.repo_full_name.split('/')[1])}/${p.pr_number}`, { method: 'DELETE' });
+        const [owner, repo] = p.repo_full_name.split('/');
+        const result = await api(`/api/previews/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${p.pr_number}`, { method: 'DELETE' });
+        if (state.previewRemovals.get(key) !== request) return;
+        request.confirmedAfter = previewListGeneration;
         showToast(result.queued ? 'Removal requested' : 'Preview removed', 'success');
-        // Sync final (au cas où d'autres previews auraient changé entre-temps).
-        loadPreviews();
+        startPreviewsPolling({ reschedule: true });
       } catch (e) {
-        // Rollback si la requête a échoué.
-        state.previews = snapshot;
+        if (state.previewRemovals.get(key) !== request) return;
+        state.previewRemovals.delete(key);
         render();
-        showToast('Stop failed: ' + e.message, 'error');
+        if (e.message !== 'unauthorized') showToast('Removal failed: ' + e.message, 'error');
       }
     },
   });
@@ -645,14 +678,23 @@ function viewLogin() {
         redirect: 'error',
       });
       if (!response.ok) {
-        error.textContent = response.status === 401
-          ? 'This admin token was rejected.'
-          : 'Hatch is unavailable. Try again in a moment.';
+        if (response.status === 401) {
+          error.textContent = 'This admin token was rejected.';
+        } else if (response.status === 429) {
+          error.textContent = rateLimitMessage;
+        } else {
+          error.textContent = 'Hatch is unavailable. Try again in a moment.';
+        }
         return;
       }
+      const data = await response.json();
       state.token = token;
-      loadPreviews();
-      startPreviewsPolling();
+      state.previews = null;
+      state.previewRemovals.clear();
+      state.previewRetryUntil = 0;
+      previewListRequest = null;
+      applyPreviews(data, ++previewListGeneration);
+      startPreviewsPolling({ reschedule: true });
     } catch {
       error.textContent = 'Could not reach the Hatch API. Try again.';
     } finally {
@@ -756,7 +798,7 @@ function viewPreviews() {
       h('div', { class: 'spinner', 'aria-hidden': 'true' }),
       h('div', { class: 'title' }, 'Loading previews…'),
     );
-  } else if (state.previewsErr) {
+  } else if (state.previewsErr && !previews?.length) {
     body = h('div', { class: 'state' },
       h('div', { class: 'title' }, 'Error'),
       h('div', { class: 'sub' }, state.previewsErr),
@@ -772,13 +814,15 @@ function viewPreviews() {
           : `No previews with status "${state.filter}".`),
     );
   } else {
-    const rows = sorted.map(p =>
-      h('tr', {},
+    const rows = sorted.map(p => {
+      const removing = previewRemoving(p);
+      return h('tr', {},
         h('td', { class: 'repo' },
           p.repo_full_name,
           h('span', { class: 'pr-num' }, `#${p.pr_number}`),
         ),
-        h('td', {}, h('span', { class: 'badge ' + p.status }, p.status || 'unknown')),
+        h('td', {}, h('span', { class: 'badge ' + (removing ? 'building' : p.status), role: removing ? 'status' : null },
+          removing ? 'Removing…' : (p.status || 'unknown'))),
         h('td', { class: 'meta hide-sm' },
           h('span', { class: 'branch' }, p.branch || '—'),
           ' · ',
@@ -809,17 +853,17 @@ function viewPreviews() {
               onClick: () => actionViewLogs(p), html: svgIcon('logs'),
             }),
             h('button', {
-              class: 'btn-icon', title: 'Redeploy',
+              class: removing ? 'btn-icon disabled' : 'btn-icon', title: 'Redeploy', disabled: removing,
               onClick: () => actionRedeploy(p), html: svgIcon('redeploy'),
             }),
             h('button', {
-              class: 'btn-icon danger', title: 'Stop & destroy',
+              class: removing ? 'btn-icon danger disabled' : 'btn-icon danger', title: 'Stop & destroy', disabled: removing,
               onClick: () => actionStop(p), html: svgIcon('stop'),
             }),
           ),
         ),
-      ),
-    );
+      );
+    });
 
     body = h('div', { class: 'card' },
       h('table', { class: 'previews' },
@@ -866,6 +910,7 @@ function viewPreviews() {
         },
       }),
     ),
+    state.previewsErr && previews?.length > 0 && h('p', { class: 'meta', role: 'status' }, state.previewsErr),
     body,
   );
 }

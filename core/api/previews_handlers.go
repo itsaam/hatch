@@ -48,6 +48,7 @@ type previewListItem struct {
 	CreatedAt      string `json:"created_at"`
 	InstallationID int64  `json:"installation_id"`
 	CommentID      int64  `json:"comment_id"`
+	RemovalPending bool   `json:"removal_pending"`
 }
 
 // listPreviewsHandler returns the 500 most recently updated previews.
@@ -59,8 +60,13 @@ func listPreviewsHandler(pool *pgxpool.Pool) http.HandlerFunc {
 		rows, err := pool.Query(ctx, `
 			SELECT repo_full_name, pr_number, branch, commit_sha, status, COALESCE(url, ''),
 			       updated_at, created_at,
-			       COALESCE(installation_id, 0), COALESCE(comment_id, 0)
-			FROM previews
+			       COALESCE(installation_id, 0), COALESCE(comment_id, 0),
+			       EXISTS (
+			         SELECT 1 FROM kube_operations k
+			         WHERE k.repo_full_name = p.repo_full_name AND k.pr_number = p.pr_number
+			           AND k.operation = 'delete'
+			       )
+			FROM previews p
 			ORDER BY updated_at DESC
 			LIMIT 500
 		`)
@@ -78,7 +84,7 @@ func listPreviewsHandler(pool *pgxpool.Pool) http.HandlerFunc {
 			if err := rows.Scan(
 				&item.RepoFullName, &item.PRNumber, &item.Branch, &item.CommitSHA,
 				&item.Status, &item.URL, &updated, &created,
-				&item.InstallationID, &item.CommentID,
+				&item.InstallationID, &item.CommentID, &item.RemovalPending,
 			); err != nil {
 				log.Printf("scan previews: %v", err)
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
@@ -466,6 +472,8 @@ func previewDestroyHandler(pool *pgxpool.Pool, deployer *Deployer) http.HandlerF
 			`DELETE FROM previews WHERE repo_full_name=$1 AND pr_number=$2`,
 			repo, pr); err != nil {
 			log.Printf("destroy delete row %s#%d: %v", repo, pr, err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not remove preview record"})
+			return
 		}
 
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
