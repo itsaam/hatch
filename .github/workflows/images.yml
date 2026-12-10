@@ -318,7 +318,7 @@ jobs:
           images: ${{ matrix.image }}
           flavor: latest=false
           labels: |
-            org.opencontainers.image.licenses=PolyForm-Noncommercial-1.0.0
+            org.opencontainers.image.licenses=AGPL-3.0-only
           tags: |
             type=sha,format=long
             type=edge
